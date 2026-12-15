@@ -25,6 +25,9 @@ public class Subscriber
     [JsonIgnore]
     public CommandWorkflow ActiveWorkflow { get; set; }
 
+    [JsonIgnore]
+    public bool IsDeleted { get; set; }
+
     public string ActiveWorkflowName { get; set; }
     public int? ActiveWorkflowStep { get; set; }
     public DateTime? ActiveWorkflowExpirationUtc { get; set; }

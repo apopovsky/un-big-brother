@@ -17,8 +17,10 @@ public class TaskInfo
     {
         if(workItem==null) return;
 
-        Id=workItem.Id.GetValueOrDefault();
-        Title = workItem.Fields["System.Title"].ToString();
+        Id = workItem.Id.GetValueOrDefault();
+        Title = workItem.Fields != null && workItem.Fields.TryGetValue("System.Title", out var title)
+            ? title?.ToString()
+            : string.Empty;
     }
 
     public int Id { get; set; }

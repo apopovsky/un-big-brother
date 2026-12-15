@@ -17,10 +17,10 @@ public sealed class DateUtilsTests
     }
 
     [TestMethod]
-    public void StartOfMonth_IsFirstDayOfUtcMonthUsingCurrentImplementation()
+    public void StartOfMonth_IsFirstDayOfCurrentLocalMonth()
     {
         var start = DateUtils.StartOfMonth();
-        var expected = new DateTime(DateTime.Today.Date.Year, DateTime.UtcNow.Date.Month, 1);
+        var expected = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1);
 
         Assert.AreEqual(expected, start);
     }

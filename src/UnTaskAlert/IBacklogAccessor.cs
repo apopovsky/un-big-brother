@@ -8,6 +8,7 @@ namespace UnTaskAlert;
 public interface IBacklogAccessor
 {
     Task<ActiveTasksInfo> GetActiveWorkItems(VssConnection connection, string username, ILogger log);
+    Task<Dictionary<string, ActiveTasksInfo>> GetAllActiveWorkItems(VssConnection connection, ILogger log);
     Task<List<int>> GetWorkItemsForPeriod(VssConnection connection, string username, DateTime dateTime,
         DateTime? dateTo, ILogger log);
     Task<IList<WorkItem>> GetWorkItemsById(VssConnection connection, List<int> workItemsIds, WorkItemExpand expand = WorkItemExpand.Fields);

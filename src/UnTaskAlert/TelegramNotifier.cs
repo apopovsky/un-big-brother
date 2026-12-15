@@ -1,11 +1,12 @@
-﻿using System.Text;
-using System.Net;
+﻿using System.Net;
+using System.Text;
 using Flurl;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Telegram.Bot;
 using Telegram.Bot.Types;
 using Telegram.Bot.Types.Enums;
+using Telegram.Bot.Types.ReplyMarkups;
 using UnTaskAlert.Common;
 using UnTaskAlert.Models;
 using UnTaskAlert.Reports;
@@ -25,11 +26,12 @@ public class TelegramBotProvider(ITelegramBotClient client) : ITelegramBotProvid
 
 public class TelegramNotifier : INotifier
 {
+    private const int MaxTelegramMessageLength = 3800;
     private readonly ILogger<TelegramNotifier> _logger;
     private readonly ITelegramBotClient _bot;
     private readonly string _devOpsAddress;
 
-    private const string RequestEmailMessage = "I'm here to help you track your time. First, let me know your work email address.";
+    private const string RequestEmailMessage = "👋 I'm here to help you track your time.\nFirst, please send me your work email address.";
 
     public TelegramNotifier(IOptions<Config> options, ITelegramBotProvider botProvider, ILogger<TelegramNotifier> logger)
     {
@@ -42,107 +44,147 @@ public class TelegramNotifier : INotifier
 
     public async Task Instruction(Subscriber subscriber)
     {
-        var text = "I'm here to help you track your working time. " +
-                   $"The following commands are available:{Environment.NewLine}" +
-                   $"/standup - tasks of the previous work day{Environment.NewLine}" +
-                   $"/active - show active tasks{Environment.NewLine}" +
-                   $"/pr - show active pull requests{Environment.NewLine}" +
-                   $"/day - stats for today{Environment.NewLine}" +
-                   $"/week - stats for the week{Environment.NewLine}" +
-                   $"/month - stats for the month{Environment.NewLine}" +
-                   $"/info - show account settings {Environment.NewLine}" +
-                   $"/delete - delete account {Environment.NewLine}" +
-                   $"/email - set email address {Environment.NewLine}" +
-                   $"/healthcheck [threshold] - detailed report with a list of tasks where the difference between active and complete is bigger than a given threshold{Environment.NewLine}" +
-                   "/help";
+        var text =
+            "<b>🤖 UN Task Alert — Commands</b>\n\n" +
+            "<b>⚡ Live Tracking</b>\n" +
+            "• /active — Active tasks &amp; elapsed time\n" +
+            "• /standup — Tasks since previous workday\n" +
+            "• /snooze <code>[min]</code> — Pause alerts (default 30m, 0 to resume)\n\n" +
+            "<b>📊 Reports</b>\n" +
+            "• /day <code>[from] [to]</code> — Today's summary &amp; detail\n" +
+            "• /week <code>[from] [to]</code> — Current week stats\n" +
+            "• /month <code>[month|from]</code> — Current month stats\n" +
+            "• /year <code>[from] [to]</code> — Year stats\n" +
+            "• /healthcheck <code>[threshold]</code> — Tasks with high Active vs Completed gap\n" +
+            "• /storyinfo <code>&lt;id&gt;</code> — Active time for a User Story\n\n" +
+            "<b>🔀 Pull Requests</b>\n" +
+            "• /pr — Your open pull requests\n" +
+            "• /prapproval — Copy-ready approval links\n\n" +
+            "<b>⚙️ Account &amp; Settings</b>\n" +
+            "• /info — View current settings &amp; time off\n" +
+            "• /setsettings — Configure Workhours, HoursPerDay, Projects\n" +
+            "• /addtimeoff <code>&lt;h&gt; [date]</code> — Add/remove time off\n" +
+            "• /email — Update or verify work email\n" +
+            "• /delete — Delete your account\n" +
+            "• /abort — Cancel active multi-step command";
 
-        await _bot.SendMessage(subscriber.TelegramId, text, parseMode: ParseMode.Html);
+        await _bot.SendMessage(
+            subscriber.TelegramId,
+            text,
+            parseMode: ParseMode.Html,
+            replyMarkup: BuildQuickNavKeyboard());
     }
 
     public async Task NoActiveTasksDuringWorkingHours(Subscriber subscriber)
     {
-        const string alertMessage = "⚠️ *Alert\\!* ⚠️\n" +
-                                    "No active tasks during working hours\\.\n" +
-                                    "*You are working for free\\!* 😱";
+        const string alertMessage =
+            "⚠️ <b>No active tasks during working hours</b>\n\n" +
+            "You don't have any task in <code>Active</code> state right now.\n" +
+            "<i>Activate a task in Azure DevOps or snooze alerts below.</i>";
 
-        await _bot.SendMessage(subscriber.TelegramId, alertMessage, parseMode: ParseMode.MarkdownV2);
+        await _bot.SendMessage(
+            subscriber.TelegramId,
+            alertMessage,
+            parseMode: ParseMode.Html,
+            replyMarkup: BuildAlertActionsKeyboard());
     }
 
     public async Task ActiveTaskOutsideOfWorkingHours(Subscriber subscriber, ActiveTasksInfo activeTasksInfo)
     {
-        // Formatear el mensaje de alerta con MarkdownV2 escapando caracteres especiales
-        var text = "🕒 *Active task outside of working hours\\!* 🕒\n" + // Escapando el carácter '!'
-                   "Doing some overtime, hah? 😉\n\n" +
-                   "*Tasks:*\n";
+        var sb = new StringBuilder();
+        sb.AppendLine("🕒 <b>Active task outside working hours</b>");
+        sb.AppendLine("<i>Doing some overtime, or forgot to pause?</i>");
+        sb.AppendLine();
 
-        // Agregar las tareas en formato de lista
-        text = activeTasksInfo.TasksInfo.Aggregate(text,
-            (current, taskInfo) =>
-                $"{current}{GetSingleTaskFormatted(taskInfo)}\n");
+        foreach (var taskInfo in activeTasksInfo.TasksInfo)
+        {
+            sb.AppendLine(FormatSingleTaskHtml(taskInfo));
+        }
 
-        // Enviar el mensaje formateado con MarkdownV2
-        await _bot.SendMessage(subscriber.TelegramId, text, parseMode: ParseMode.MarkdownV2);
+        await _bot.SendMessage(
+            subscriber.TelegramId,
+            sb.ToString(),
+            parseMode: ParseMode.Html,
+            linkPreviewOptions: new LinkPreviewOptions { IsDisabled = true },
+            replyMarkup: BuildAlertActionsKeyboard());
     }
 
     public async Task MoreThanSingleTaskIsActive(Subscriber subscriber, ActiveTasksInfo activeTasksInfo)
     {
-        var message = "🚨 *More than one active task at the same time\\!* 🚨\n" + // Escapando el carácter '!'
-                      "*Tasks:*\n";
-        // Agregar las tareas en formato de lista
-        message = activeTasksInfo.TasksInfo.Aggregate(message,
-            (current, taskInfo) => $"{current}{GetSingleTaskFormatted(taskInfo)}\n");
-        await _bot.SendMessage(subscriber.TelegramId, message, parseMode: ParseMode.MarkdownV2);
+        var sb = new StringBuilder();
+        sb.AppendLine($"🚨 <b>{activeTasksInfo.ActiveTaskCount} tasks active at the same time</b>");
+        sb.AppendLine("<i>Pause the ones you aren't currently working on to keep tracking accurate.</i>");
+        sb.AppendLine();
+
+        foreach (var taskInfo in activeTasksInfo.TasksInfo)
+        {
+            sb.AppendLine(FormatSingleTaskHtml(taskInfo));
+        }
+
+        await _bot.SendMessage(
+            subscriber.TelegramId,
+            sb.ToString(),
+            parseMode: ParseMode.Html,
+            linkPreviewOptions: new LinkPreviewOptions { IsDisabled = true },
+            replyMarkup: BuildAlertActionsKeyboard());
     }
 
     public async Task Ping(Subscriber subscriber)
     {
-        await _bot.SendMessage(subscriber.TelegramId, "I'm alive");
+        await _bot.SendMessage(subscriber.TelegramId, "I'm alive ✅");
     }
 
     public async Task SendTimeReport(Subscriber subscriber, TimeReport timeReport)
     {
-        var content = new StpdReportGenerator(_devOpsAddress).GenerateReport(timeReport);
-        var byteArray = Encoding.UTF8.GetBytes(content);
-        var contentStream = new MemoryStream(byteArray);
-        var file = new InputFileStream(contentStream, "report.html");
+        var expectedNet = Math.Max(0, timeReport.Expected - timeReport.HoursOff);
+        var delta = timeReport.TotalCompleted - expectedNet;
+        var deltaSign = delta >= 0 ? "+" : string.Empty;
+        var progressBar = BuildProgressBar(timeReport.TotalCompleted, expectedNet);
+        var period = WebUtility.HtmlEncode(GetStatsPeriod(timeReport));
 
-        await _bot.SendDocument(subscriber.TelegramId, file, caption: "Your report.");
+        var sb = new StringBuilder();
+        sb.AppendLine($"📊 <b>Time Report — {period}</b>");
+        sb.AppendLine();
+        sb.AppendLine($"<code>{progressBar}</code>");
+        sb.AppendLine();
+        sb.AppendLine($"• <b>Completed:</b> <code>{timeReport.TotalCompleted:0.##}h</code> / <code>{expectedNet:0.##}h</code> ({deltaSign}{delta:0.##}h)");
+        sb.AppendLine($"• <b>Active:</b> <code>{timeReport.TotalActive:0.##}h</code>  |  <b>Estimated:</b> <code>{timeReport.TotalEstimated:0.##}h</code>");
+        if (timeReport.HoursOff > 0)
+        {
+            sb.AppendLine($"• <b>Hours off:</b> <code>{timeReport.HoursOff:0.##}h</code>");
+        }
 
-        var reportMessage = new StringBuilder();
-        reportMessage.AppendLine($"📅 Your stats for period: {GetStatsPeriod(timeReport)}");
-        reportMessage.AppendLine("```");
-        reportMessage.AppendLine("----------------------------");
-        reportMessage.AppendLine("| Metric          | Value  |");
-        reportMessage.AppendLine("----------------------------");
-        reportMessage.AppendLine($"| Estimated Hours | {timeReport.TotalEstimated,6:0.##} |");
-        reportMessage.AppendLine($"| Completed Hours | {timeReport.TotalCompleted,6:0.##} |");
-        reportMessage.AppendLine($"| Active Hours    | {timeReport.TotalActive,6:0.##} |");
-        reportMessage.AppendLine($"| Expected Hours  | {(timeReport.Expected - timeReport.HoursOff),6:0.##} |");
-        reportMessage.AppendLine($"| Hours off       | {timeReport.HoursOff,6:0.##} |");
-        reportMessage.AppendLine("----------------------------");
-        reportMessage.AppendLine("```");
-
-        await _bot.SendMessage(subscriber.TelegramId, reportMessage.ToString(), parseMode: ParseMode.MarkdownV2);
-
-        // Add anomalous days section if report spans multiple days
+        var expectedHoursPerDay = subscriber.HoursPerDay == 0 ? 8 : subscriber.HoursPerDay;
         if (timeReport.StartDate.Date != timeReport.EndDate.Date)
         {
-            var anomalousDays = GetAnomalousDays(timeReport, subscriber.HoursPerDay == 0 ? 8 : subscriber.HoursPerDay);
-            if (anomalousDays.Any())
+            var anomalousDays = GetAnomalousDays(timeReport, expectedHoursPerDay);
+            if (anomalousDays.Count > 0)
             {
-                var anomalousMessage = new StringBuilder();
-                anomalousMessage.AppendLine("```");
-                anomalousMessage.AppendLine("⚠️ Anomalous Days (≠8h):");
-                anomalousMessage.AppendLine("----------------------------");
+                sb.AppendLine();
+                sb.AppendLine($"<b>⚠️ Anomalous Days (≠{expectedHoursPerDay}h):</b>");
+                sb.Append("<blockquote expandable>");
                 foreach (var day in anomalousDays)
                 {
-                    anomalousMessage.AppendLine($"\\- {day.Date:ddd dd/MM}: {day.Hours:0.##}h");
+                    var icon = day.Hours < expectedHoursPerDay ? "🔻" : "🔺";
+                    sb.AppendLine($"{icon} <code>{day.Date:ddd dd/MM}</code>: <b>{day.Hours:0.##}h</b>");
                 }
-                anomalousMessage.AppendLine("```");
-
-                await _bot.SendMessage(subscriber.TelegramId, anomalousMessage.ToString(), parseMode: ParseMode.MarkdownV2);
+                sb.AppendLine("</blockquote>");
             }
         }
+
+        await _bot.SendMessage(
+            subscriber.TelegramId,
+            sb.ToString(),
+            parseMode: ParseMode.Html,
+            replyMarkup: BuildQuickNavKeyboard());
+
+        var content = new StpdReportGenerator(_devOpsAddress).GenerateReport(timeReport);
+        var byteArray = Encoding.UTF8.GetBytes(content);
+        using var contentStream = new MemoryStream(byteArray);
+        var fileName = $"report_{timeReport.StartDate:yyyyMMdd}_{timeReport.EndDate:yyyyMMdd}.html";
+        var file = new InputFileStream(contentStream, fileName);
+
+        await _bot.SendDocument(subscriber.TelegramId, file, caption: $"📄 Detailed HTML report ({GetStatsPeriod(timeReport)})");
     }
 
     private static List<(DateTime Date, double Hours)> GetAnomalousDays(TimeReport timeReport, int expectedHoursPerDay)
@@ -158,7 +200,7 @@ public class TelegramNotifier : INotifier
 
     private static string GetStatsPeriod(TimeReport timeReport)
     {
-        if (timeReport.StartDate == timeReport.EndDate)
+        if (timeReport.StartDate.Date == timeReport.EndDate.Date)
         {
             return timeReport.StartDate.ToString("dd/MM/yyyy");
         }
@@ -168,131 +210,117 @@ public class TelegramNotifier : INotifier
             return timeReport.StartDate.ToString("MMMM yyyy");
         }
 
-        return $"{timeReport.StartDate:dd/MM/yyyy} \\- {timeReport.EndDate:dd/MM/yyyy}";
+        return $"{timeReport.StartDate:dd/MM/yyyy} - {timeReport.EndDate:dd/MM/yyyy}";
     }
 
-
-public async Task SendDetailedTimeReport(Subscriber subscriber, TimeReport timeReport, double offsetThreshold, bool includeSummary = true)
-{
-    const int maxTitleLength = 20; // Ajuste de la longitud máxima del título
-
-    var baseUrl = new Url(_devOpsAddress).AppendPathSegment("/_workitems/edit/");
-    var builder = new StringBuilder();
-    var links = new HashSet<string>(); // Usar HashSet para almacenar enlaces únicos
-
-    // Agregar encabezado de la tabla utilizando <pre> para el texto con formato fijo
-    builder.AppendLine($"<b>Tasks for period {GetStatsPeriod(timeReport)}</b>{Environment.NewLine}");
-    builder.AppendLine("<pre>");
-    builder.AppendLine("Date  | ID     | Title                | A    | C    ");
-    builder.AppendLine("------|--------|----------------------|------|------");
-
-    foreach (var item in timeReport.WorkItemTimes.OrderBy(x => x.Date))
+    public async Task SendDetailedTimeReport(Subscriber subscriber, TimeReport timeReport, double offsetThreshold, bool includeSummary = true)
     {
-        var title = item.Title;
+        var items = timeReport.WorkItemTimes
+            .Where(x => offsetThreshold <= 0 || x.Offset >= offsetThreshold)
+            .OrderBy(x => x.Date)
+            .ThenBy(x => x.Id)
+            .ToList();
 
-        // Crear el enlace y almacenarlo en el HashSet
-        var link = $"{baseUrl}{item.Id}";
-        links.Add($"<a href=\"{link}\">Task {item.Id} - {title}</a>");
+        var period = WebUtility.HtmlEncode(GetStatsPeriod(timeReport));
+        var header = offsetThreshold > 0
+            ? $"🩺 <b>Healthcheck — {period}</b> (offset ≥ {offsetThreshold:P0})"
+            : $"📋 <b>Tasks — {period}</b>";
 
-        // Dividir el título en líneas de no más de maxTitleLength caracteres
-        var wrappedTitle = WrapText(title, maxTitleLength);
-        var titleLines = wrappedTitle.Split([Environment.NewLine], StringSplitOptions.None);
-
-        // Formatear la primera fila de la tabla con todas las columnas
-        var message = $"{item.Date:dd/MM} | {item.Id,-6} | {titleLines[0],-maxTitleLength} | {item.Active,4:F2} | {item.Completed,4:F2}";
-        builder.AppendLine(message);
-
-        // Agregar líneas adicionales para el título, si las hay
-        for (int i = 1; i < titleLines.Length; i++)
+        if (items.Count == 0)
         {
-            builder.AppendLine($"      |        | {titleLines[i].PadRight(maxTitleLength)} |      |      ");
+            await _bot.SendMessage(
+                subscriber.TelegramId,
+                $"{header}\n\n<i>No matching tasks found for this period.</i>",
+                parseMode: ParseMode.Html);
+            return;
         }
+
+        var baseUrl = new Url(_devOpsAddress).AppendPathSegment("/_workitems/edit/");
+        var lines = new List<string> { header, string.Empty };
+
+        foreach (var dayGroup in items.GroupBy(x => x.Date.Date))
+        {
+            lines.Add($"<b>📅 {dayGroup.Key:ddd dd/MM}</b>");
+            foreach (var item in dayGroup)
+            {
+                var statusEmoji = GetOffsetEmoji(item.Offset);
+                var encodedTitle = WebUtility.HtmlEncode(item.Title ?? string.Empty);
+                var link = $"{baseUrl}{item.Id}";
+                lines.Add($"{statusEmoji} <a href=\"{link}\">#{item.Id}</a> {encodedTitle}\n    <code>A: {item.Active:0.##}h | C: {item.Completed:0.##}h</code>");
+            }
+            lines.Add(string.Empty);
+        }
+
+        if (includeSummary)
+        {
+            var expectedNet = Math.Max(0, timeReport.Expected - timeReport.HoursOff);
+            lines.Add("<b>Summary</b>");
+            lines.Add($"<code>Est: {timeReport.TotalEstimated:0.##}h | Comp: {timeReport.TotalCompleted:0.##}h | Act: {timeReport.TotalActive:0.##}h | Exp: {expectedNet:0.##}h</code>");
+        }
+
+        await SendChunkedHtmlMessagesAsync(subscriber.TelegramId, lines);
     }
-    builder.AppendLine("------|--------|----------------------|------|-----");
-    builder.AppendLine($"      |        |{"", -22}| {timeReport.TotalActive,4:F2} | {timeReport.TotalCompleted,4:F2} ");
-
-    // Cerrar la etiqueta <pre>
-    builder.AppendLine("</pre>");
-
-    // Agregar los enlaces únicos al final del mensaje
-    builder.AppendLine("<b>Links to tasks:</b>");
-    foreach (var link in links)
-    {
-        builder.AppendLine(link);
-    }
-
-    // Enviar el mensaje completo
-    if (builder.Length > 0)
-    {
-        await _bot.SendMessage(subscriber.TelegramId, $"{builder}", parseMode: ParseMode.Html);
-    }
-
-    if (includeSummary)
-    {
-        // Incluir resumen de datos al final usando HTML
-        await _bot.SendMessage(subscriber.TelegramId,
-            $"<b>Estimated Hours:</b> {timeReport.TotalEstimated:0.##}\n" +
-            $"<b>Completed Hours:</b> {timeReport.TotalCompleted:0.##}\n" +
-            $"<b>Active Hours:</b> {timeReport.TotalActive:0.##}\n" +
-            $"<b>Expected Hours:</b> {timeReport.Expected:0.##}",
-            parseMode: ParseMode.Html);
-    }
-}
-
-// Método para realizar el word wrap manual
-private static string WrapText(string text, int maxLength)
-{
-    var lines = new List<string>();
-    while (text.Length > maxLength)
-    {
-        // Cortar hasta el máximo de caracteres permitido
-        var line = text[..maxLength];
-        lines.Add(line);
-
-        // Remover la parte cortada y continuar
-        text = text[maxLength..];
-    }
-
-    // Agregar cualquier texto restante
-    if (text.Length > 0)
-    {
-        lines.Add(text);
-    }
-
-    return string.Join(Environment.NewLine, lines);
-}
 
     public async Task Progress(Subscriber subscriber)
     {
-        await _bot.SendMessage(subscriber.TelegramId, "Processing your request...");
+        await _bot.SendMessage(subscriber.TelegramId, "⏳ Processing your request...");
     }
 
     public async Task ActiveTasks(Subscriber subscriber, ActiveTasksInfo activeTasksInfo)
     {
         var sb = new StringBuilder();
-        sb.Append($"ℹ You have **{activeTasksInfo.ActiveTaskCount}** active task{(activeTasksInfo.ActiveTaskCount is > 1 or 0 ? "s" : string.Empty)}\\.{Environment.NewLine}");
-
-        foreach (var taskInfo in activeTasksInfo.TasksInfo)
+        if (!activeTasksInfo.HasActiveTasks)
         {
-            sb.AppendLine(GetSingleTaskFormatted(taskInfo));
+            sb.AppendLine("ℹ️ You have <b>0</b> active tasks right now.");
+        }
+        else
+        {
+            var plural = activeTasksInfo.ActiveTaskCount > 1 ? "s" : string.Empty;
+            var icon = activeTasksInfo.ActiveTaskCount > 1 ? "🚨" : "🟢";
+            sb.AppendLine($"{icon} You have <b>{activeTasksInfo.ActiveTaskCount}</b> active task{plural}:");
+            sb.AppendLine();
+
+            foreach (var taskInfo in activeTasksInfo.TasksInfo)
+            {
+                sb.AppendLine(FormatSingleTaskHtml(taskInfo));
+            }
         }
 
-        _logger.LogInformation(sb.ToString());
-        await _bot.SendMessage(subscriber.TelegramId, sb.ToString(), parseMode: ParseMode.MarkdownV2);
+        _logger.LogInformation("Sending active tasks response. Count={ActiveTaskCount}", activeTasksInfo.ActiveTaskCount);
+        await _bot.SendMessage(
+            subscriber.TelegramId,
+            sb.ToString(),
+            parseMode: ParseMode.Html,
+            linkPreviewOptions: new LinkPreviewOptions { IsDisabled = true },
+            replyMarkup: BuildQuickNavKeyboard());
     }
 
     public async Task ActivePullRequests(Subscriber subscriber, ActivePullRequestsInfo activePullRequestsInfo)
     {
         var sb = new StringBuilder();
-        sb.Append($"ℹ You have **{activePullRequestsInfo.ActivePullRequestCount}** active pull request{(activePullRequestsInfo.ActivePullRequestCount is > 1 or 0 ? "s" : string.Empty)}\\.{Environment.NewLine}");
-
-        foreach (var pr in activePullRequestsInfo.PullRequests)
+        if (!activePullRequestsInfo.HasActivePullRequests)
         {
-            sb.AppendLine(GetSinglePullRequestFormatted(pr));
+            sb.AppendLine("ℹ️ You have <b>0</b> active pull requests.");
+        }
+        else
+        {
+            var plural = activePullRequestsInfo.ActivePullRequestCount > 1 ? "s" : string.Empty;
+            sb.AppendLine($"🔀 You have <b>{activePullRequestsInfo.ActivePullRequestCount}</b> active pull request{plural}:");
+            sb.AppendLine();
+
+            foreach (var pr in activePullRequestsInfo.PullRequests)
+            {
+                sb.AppendLine(FormatSinglePullRequestHtml(pr));
+            }
         }
 
-        _logger.LogInformation(sb.ToString());
-        await _bot.SendMessage(subscriber.TelegramId, sb.ToString(), parseMode: ParseMode.MarkdownV2);
+        _logger.LogInformation("Sending active PRs response. Count={ActivePrCount}", activePullRequestsInfo.ActivePullRequestCount);
+        await _bot.SendMessage(
+            subscriber.TelegramId,
+            sb.ToString(),
+            parseMode: ParseMode.Html,
+            linkPreviewOptions: new LinkPreviewOptions { IsDisabled = true },
+            replyMarkup: activePullRequestsInfo.HasActivePullRequests ? BuildPrActionsKeyboard() : BuildQuickNavKeyboard());
     }
 
     public async Task ActivePullRequestsReminder(Subscriber subscriber, ActivePullRequestsInfo activePullRequestsInfo)
@@ -302,17 +330,24 @@ private static string WrapText(string text, int maxLength)
             return;
         }
 
+        var plural = activePullRequestsInfo.ActivePullRequestCount > 1 ? "s" : string.Empty;
         var sb = new StringBuilder();
-        sb.Append("🔔 *PR reminder\\!* 🔔\n");
-        sb.Append($"You have **{activePullRequestsInfo.ActivePullRequestCount}** open pull request{(activePullRequestsInfo.ActivePullRequestCount is > 1 ? "s" : string.Empty)}\\.\n\n");
+        sb.AppendLine("🔔 <b>PR Reminder</b>");
+        sb.AppendLine($"You have <b>{activePullRequestsInfo.ActivePullRequestCount}</b> open pull request{plural}:");
+        sb.AppendLine();
 
         foreach (var pr in activePullRequestsInfo.PullRequests)
         {
-            sb.AppendLine(GetSinglePullRequestFormatted(pr));
+            sb.AppendLine(FormatSinglePullRequestHtml(pr));
         }
 
-        _logger.LogInformation(sb.ToString());
-        await _bot.SendMessage(subscriber.TelegramId, sb.ToString(), parseMode: ParseMode.MarkdownV2);
+        _logger.LogInformation("Sending PR reminder. Count={ActivePrCount}", activePullRequestsInfo.ActivePullRequestCount);
+        await _bot.SendMessage(
+            subscriber.TelegramId,
+            sb.ToString(),
+            parseMode: ParseMode.Html,
+            linkPreviewOptions: new LinkPreviewOptions { IsDisabled = true },
+            replyMarkup: BuildPrActionsKeyboard());
     }
 
     public async Task ActivePullRequestsApprovalRequest(Subscriber subscriber, ActivePullRequestsInfo activePullRequestsInfo)
@@ -335,7 +370,7 @@ private static string WrapText(string text, int maxLength)
 
             if (!string.IsNullOrWhiteSpace(pr.WebUrl))
             {
-                sb.AppendLine($"for approval, please: <a href=\"{pr.WebUrl}\">{encodedText}</a>");
+                sb.AppendLine($"for approval, please: <a href=\"{WebUtility.HtmlEncode(pr.WebUrl)}\">{encodedText}</a>");
             }
             else
             {
@@ -348,42 +383,64 @@ private static string WrapText(string text, int maxLength)
             sb.AppendLine($"...and {remaining} more");
         }
 
-        _logger.LogInformation(sb.ToString());
-        await _bot.SendMessage(subscriber.TelegramId, sb.ToString(), parseMode: ParseMode.Html);
+        _logger.LogInformation("Sending PR approval list. Count={Count}", prs.Count);
+        await _bot.SendMessage(
+            subscriber.TelegramId,
+            sb.ToString(),
+            parseMode: ParseMode.Html,
+            linkPreviewOptions: new LinkPreviewOptions { IsDisabled = true });
     }
-
-
 
     public async Task IncorrectEmail(long chatId)
     {
-        await _bot.SendMessage(chatId, "Incorrect email address");
+        await _bot.SendMessage(chatId, "❌ Incorrect email address. Please enter your corporate work email.");
     }
 
     public async Task EmailUpdated(Subscriber subscriber)
     {
-        var text = $"Email address is set to {subscriber.Email}, but is not yet verified.{Environment.NewLine}" +
-                   "Please check you mailbox and send PIN to this chat.";
-        await _bot.SendMessage(subscriber.TelegramId, text);
+        var encodedEmail = WebUtility.HtmlEncode(subscriber.Email ?? string.Empty);
+        var text = $"📧 Email set to <b>{encodedEmail}</b> (pending verification).\nPlease check your inbox and reply with the PIN.";
+        await _bot.SendMessage(subscriber.TelegramId, text, parseMode: ParseMode.Html);
     }
 
     public async Task NoEmail(long chatId)
     {
-        await _bot.SendMessage(chatId, "Your email is not set. Use /help command to fix it.");
+        await _bot.SendMessage(chatId, "Your email is not set. Use /email to configure it.");
     }
 
     public async Task AccountVerified(Subscriber subscriber)
     {
-        await _bot.SendMessage(subscriber.TelegramId, "Your account is verified. Now you are able to request reports.");
+        await _bot.SendMessage(
+            subscriber.TelegramId,
+            "✅ Your account is verified! You can now request reports and receive alerts.\nUse /setsettings to set your working hours.",
+            replyMarkup: BuildQuickNavKeyboard());
     }
 
     public async Task CouldNotVerifyAccount(Subscriber subscriber)
     {
-        await _bot.SendMessage(subscriber.TelegramId, "Your account could not be verified.");
+        await _bot.SendMessage(subscriber.TelegramId, "❌ Could not verify your account. Please double-check the PIN and try again.");
     }
 
     public async Task Typing(long chatId, CancellationToken cancellationToken)
     {
         await _bot.SendChatAction(chatId, ChatAction.Typing, cancellationToken: cancellationToken);
+    }
+
+    public async Task AnswerCallbackQuery(string callbackQueryId, string text = null, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(callbackQueryId))
+        {
+            return;
+        }
+
+        try
+        {
+            await _bot.AnswerCallbackQuery(callbackQueryId, text: text, cancellationToken: cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Failed to answer callback query {CallbackQueryId}.", callbackQueryId);
+        }
     }
 
     public async Task RequestEmail(long chatId)
@@ -398,73 +455,155 @@ private static string WrapText(string text, int maxLength)
 
     public async Task AccountInfo(Subscriber subscriber)
     {
-        // Crear encabezado de tabla para la sección "Time off" usando mono-espaciado
-        const string timeOffHeader = "Fecha......|.Horas";
+        var projects = subscriber.AzureDevOpsProjects == null || subscriber.AzureDevOpsProjects.Count == 0
+            ? "(all)"
+            : string.Join(", ", subscriber.AzureDevOpsProjects);
 
-        // Formatear cada entrada de "Time off" como una fila de la tabla con espacios para alineación
-        var timeOff = subscriber.TimeOff?.OrderBy(off => off.Date).Select(i => $"{i.Date:dd/MM/yyyy} | {i.HoursOff,2} ").ToList();
-        var timeOffInfo = timeOff == null ? "n/a" : string.Join(Environment.NewLine, timeOff);
+        var workHours = subscriber.StartWorkingHoursUtc == TimeSpan.Zero && subscriber.EndWorkingHoursUtc == TimeSpan.Zero
+            ? "<i>not configured</i>"
+            : $"<code>{subscriber.StartWorkingHoursUtc:hh\\:mm} - {subscriber.EndWorkingHoursUtc:hh\\:mm} UTC</code>";
 
-        // Concatenar el encabezado de la tabla con el contenido
-        var timeOffTable = $"{timeOffHeader}\n{timeOffInfo}";
+        var snoozeText = subscriber.SnoozeAlertsUntil.HasValue && subscriber.SnoozeAlertsUntil.Value > DateTime.UtcNow
+            ? $"💤 Snoozed until <code>{subscriber.SnoozeAlertsUntil.Value:dd/MM HH:mm} UTC</code>"
+            : "🔔 Active";
 
-        // Utilizar texto pre-formateado para enviar la tabla con un formato más legible
-        var text = $"TelegramId: {subscriber.TelegramId}{Environment.NewLine}" +
-                   $"Email: {subscriber.Email}{Environment.NewLine}" +
-                   $"Projects: {(subscriber.AzureDevOpsProjects == null || subscriber.AzureDevOpsProjects.Count == 0 ? "(all)" : string.Join(",", subscriber.AzureDevOpsProjects))}{Environment.NewLine}" +
-                   $"Working hours (UTC): {subscriber.StartWorkingHoursUtc}-{subscriber.EndWorkingHoursUtc}{Environment.NewLine}" +
-                   $"Is account verified: {subscriber.IsVerified}{Environment.NewLine}" +
-                   $"Hours per day: {subscriber.HoursPerDay}{Environment.NewLine}" +
-                   $"LastNoActiveTasksAlert: {subscriber.LastNoActiveTasksAlert}{Environment.NewLine}" +
-                   $"LastMoreThanSingleTaskIsActiveAlert: {subscriber.LastMoreThanSingleTaskIsActiveAlert}{Environment.NewLine}" +
-                   $"LastActiveTaskOutsideOfWorkingHoursAlert: {subscriber.LastActiveTaskOutsideOfWorkingHoursAlert}{Environment.NewLine}" +
-                   $"*Time off:*\n```{timeOffTable}```"; // Usar texto pre-formateado con backticks
+        var sb = new StringBuilder();
+        sb.AppendLine("<b>⚙️ Account Settings</b>");
+        sb.AppendLine();
+        sb.AppendLine($"• <b>Email:</b> <code>{WebUtility.HtmlEncode(subscriber.Email ?? "n/a")}</code> ({(subscriber.IsVerified ? "✅ Verified" : "⏳ Pending")})");
+        sb.AppendLine($"• <b>Working hours:</b> {workHours}");
+        sb.AppendLine($"• <b>Hours/day:</b> <code>{subscriber.HoursPerDay}h</code>");
+        sb.AppendLine($"• <b>Projects:</b> <code>{WebUtility.HtmlEncode(projects)}</code>");
+        sb.AppendLine($"• <b>Alerts:</b> {snoozeText}");
 
-        // Enviar el mensaje con parse_mode Markdown para mantener el formato
-        await _bot.SendMessage(subscriber.TelegramId, text, parseMode: ParseMode.MarkdownV2);
-    }
-
-    private string GetSingleTaskFormatted(TaskInfo taskInfo)
-    {
-        var taskTitle = taskInfo.Title.EscapeMarkdownV2();
-        var activeTime = taskInfo.ActiveTime.ToString("0.##").EscapeMarkdownV2();
-        var singleTaskFormatted = $@"• {GetSingleTaskLink(taskInfo, ParseMode.MarkdownV2)}: {taskTitle} \(Active: {activeTime} hs\)";
-
-        if(taskInfo.Parent != null)
+        var timeOff = subscriber.TimeOff?.OrderBy(off => off.Date).ToList();
+        if (timeOff != null && timeOff.Count > 0)
         {
-            singleTaskFormatted += $"\nParent: {GetSingleTaskLink(taskInfo.Parent, ParseMode.MarkdownV2)}";
+            sb.AppendLine();
+            sb.AppendLine("<b>🏖️ Time Off</b>");
+            sb.Append("<blockquote expandable>");
+            foreach (var entry in timeOff)
+            {
+                sb.AppendLine($"• <code>{entry.Date:dd/MM/yyyy}</code> — <b>{entry.HoursOff}h</b>");
+            }
+            sb.AppendLine("</blockquote>");
         }
 
-        return singleTaskFormatted;
+        await _bot.SendMessage(
+            subscriber.TelegramId,
+            sb.ToString(),
+            parseMode: ParseMode.Html,
+            replyMarkup: BuildQuickNavKeyboard());
     }
 
-    private static string GetSinglePullRequestFormatted(PullRequestInfo pr)
+    private string FormatSingleTaskHtml(TaskInfo taskInfo)
     {
-        var title = (pr.Title ?? string.Empty).EscapeMarkdownV2();
-        var repo = (pr.Repository ?? string.Empty).EscapeMarkdownV2();
-        var project = (pr.Project ?? string.Empty).EscapeMarkdownV2();
-        var url = pr.WebUrl;
+        var encodedTitle = WebUtility.HtmlEncode(taskInfo.Title ?? string.Empty);
+        var link = GetSingleTaskLinkHtml(taskInfo);
+        var line = $"• {link}: {encodedTitle} <code>({taskInfo.ActiveTime:0.##}h)</code>";
 
-        var linkText = $"PR {pr.Id}".EscapeMarkdownV2();
-        var link = string.IsNullOrWhiteSpace(url) ? linkText : $"[{linkText}]({url})";
+        if (taskInfo.Parent != null)
+        {
+            var parentTitle = string.IsNullOrWhiteSpace(taskInfo.Parent.Title)
+                ? string.Empty
+                : $" — {WebUtility.HtmlEncode(taskInfo.Parent.Title)}";
+            line += $"\n  ↳ <i>Story {GetSingleTaskLinkHtml(taskInfo.Parent)}{parentTitle}</i>";
+        }
+
+        return line;
+    }
+
+    private static string FormatSinglePullRequestHtml(PullRequestInfo pr)
+    {
+        var title = WebUtility.HtmlEncode(pr.Title ?? string.Empty);
+        var repo = WebUtility.HtmlEncode(pr.Repository ?? string.Empty);
+        var project = WebUtility.HtmlEncode(pr.Project ?? string.Empty);
+
+        var link = string.IsNullOrWhiteSpace(pr.WebUrl)
+            ? $"<b>PR #{pr.Id}</b>"
+            : $"<a href=\"{WebUtility.HtmlEncode(pr.WebUrl)}\">PR #{pr.Id}</a>";
 
         var where = string.IsNullOrWhiteSpace(project) && string.IsNullOrWhiteSpace(repo)
             ? string.Empty
-            : $" \\({project}/{repo}\\)";
+            : $"\n  <code>{project}/{repo}</code>";
 
         return $"• {link}: {title}{where}";
     }
 
-    private string GetSingleTaskLink(TaskInfo taskInfo, ParseMode format = ParseMode.Html)
+    private string GetSingleTaskLinkHtml(TaskInfo taskInfo)
     {
         var baseUrl = new Url(_devOpsAddress).AppendPathSegment("/_workitems/edit/");
         var taskUrl = baseUrl.AppendPathSegment(taskInfo.Id).ToString();
-
-        return format switch
-        {
-            ParseMode.Markdown or ParseMode.MarkdownV2 => $"[{taskInfo.Id}]({taskUrl})", // Markdown format
-            ParseMode.Html => $"<a href=\"{taskUrl}\">{taskInfo.Id}</a>", // HTML format
-            _ => taskUrl, // Default: plain URL
-        };
+        return $"<a href=\"{WebUtility.HtmlEncode(taskUrl)}\">#{taskInfo.Id}</a>";
     }
+
+    private async Task SendChunkedHtmlMessagesAsync(string chatId, IEnumerable<string> lines)
+    {
+        var current = new StringBuilder();
+        foreach (var line in lines)
+        {
+            if (current.Length + line.Length + 2 > MaxTelegramMessageLength && current.Length > 0)
+            {
+                await _bot.SendMessage(
+                    chatId,
+                    current.ToString(),
+                    parseMode: ParseMode.Html,
+                    linkPreviewOptions: new LinkPreviewOptions { IsDisabled = true });
+                current.Clear();
+            }
+
+            current.AppendLine(line);
+        }
+
+        if (current.Length > 0)
+        {
+            await _bot.SendMessage(
+                chatId,
+                current.ToString(),
+                parseMode: ParseMode.Html,
+                linkPreviewOptions: new LinkPreviewOptions { IsDisabled = true });
+        }
+    }
+
+    private static string GetOffsetEmoji(double offset) => offset switch
+    {
+        > 0.75 => "🔴",
+        > 0.25 => "🟡",
+        _ => "🟢",
+    };
+
+    private static string BuildProgressBar(double completed, double expected, int width = 12)
+    {
+        var ratio = expected <= 0 ? (completed > 0 ? 1.0 : 0.0) : Math.Clamp(completed / expected, 0.0, 1.0);
+        var filled = (int)Math.Round(ratio * width);
+        var pct = expected <= 0 ? 0 : (int)Math.Round((completed / expected) * 100);
+        return $"{new string('█', filled)}{new string('░', width - filled)} {pct}%";
+    }
+
+    private static InlineKeyboardMarkup BuildAlertActionsKeyboard() => new(
+    [
+        [
+            InlineKeyboardButton.WithCallbackData("💤 Snooze 30m", "/snooze 30"),
+            InlineKeyboardButton.WithCallbackData("💤 Snooze 1h", "/snooze 60"),
+            InlineKeyboardButton.WithCallbackData("📋 Active", "/active"),
+        ],
+    ]);
+
+    private static InlineKeyboardMarkup BuildPrActionsKeyboard() => new(
+    [
+        [
+            InlineKeyboardButton.WithCallbackData("📋 Approval list", "/prapproval"),
+            InlineKeyboardButton.WithCallbackData("💤 Snooze 1h", "/snooze 60"),
+        ],
+    ]);
+
+    private static InlineKeyboardMarkup BuildQuickNavKeyboard() => new(
+    [
+        [
+            InlineKeyboardButton.WithCallbackData("📋 Active", "/active"),
+            InlineKeyboardButton.WithCallbackData("📅 Day", "/day"),
+            InlineKeyboardButton.WithCallbackData("📊 Week", "/week"),
+            InlineKeyboardButton.WithCallbackData("🔀 PRs", "/pr"),
+        ],
+    ]);
 }

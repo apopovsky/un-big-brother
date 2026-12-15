@@ -20,5 +20,5 @@ public static class DateUtils
         return dt.AddDays(-1 * diff).Date;
     }
 
-    public static DateTime StartOfMonth() => new(DateTime.Today.Date.Year, DateTime.UtcNow.Date.Month, 1);
+    public static DateTime StartOfMonth() => new(DateTime.Today.Year, DateTime.Today.Month, 1);
 }

@@ -6,7 +6,6 @@ using UnTaskAlert.Models;
 
 namespace UnTaskAlert.Commands.Workflow;
 
-[Serializable]
 public abstract class CommandWorkflow
 {
     private bool _isInitialized;
@@ -25,24 +24,26 @@ public abstract class CommandWorkflow
     public DateTime Expiration { get; set; } = DateTime.UtcNow.AddMinutes(5);
     public int CurrentStep { get; set; }
 
-    public void Inject(IServiceScopeFactory serviceScopeFactory, Config config, ILogger log)
+    public void Inject(IServiceProvider serviceProvider, Config config, ILogger log)
     {
         Logger = log;
         Config = Arg.NotNull(config, nameof(config));
-        var serviceScope = serviceScopeFactory.CreateScope();
-        Notifier = Arg.NotNull(serviceScope.ServiceProvider.GetService<INotifier>(), $"Could not resolve '{nameof(INotifier)}'");
-        ReportingService = Arg.NotNull(serviceScope.ServiceProvider.GetService<IReportingService>(), $"Could not resolve '{nameof(IReportingService)}'");
+        Arg.NotNull(serviceProvider, nameof(serviceProvider));
+        Notifier = Arg.NotNull(serviceProvider.GetService<INotifier>(), $"Could not resolve '{nameof(INotifier)}'");
+        ReportingService = Arg.NotNull(serviceProvider.GetService<IReportingService>(), $"Could not resolve '{nameof(IReportingService)}'");
 
-        InjectDependencies(serviceScopeFactory);
+        InjectDependencies(serviceProvider);
 
         _isInitialized = true;
     }
 
-    protected abstract void InjectDependencies(IServiceScopeFactory serviceScopeFactory);
+    protected virtual void InjectDependencies(IServiceProvider serviceProvider)
+    {
+    }
 
     public async Task<WorkflowResult> Step(string input, Subscriber subscriber, long chatId, CancellationToken cancellationToken)
     {
-        Logger.LogInformation("Executing workflow {WorkflowType} for subscriber '{TelegramId}'", this.GetType(), subscriber.TelegramId);
+        Logger.LogInformation("Executing workflow {WorkflowType} for subscriber '{TelegramId}'", GetType().Name, subscriber.TelegramId);
 
         if (!_isInitialized)
         {
@@ -51,8 +52,8 @@ public abstract class CommandWorkflow
 
         if (IsVerificationRequired && !subscriber.IsVerified)
         {
-            Logger.LogInformation("Command '{Command}' is available only for verified users", input);
-            await Notifier.Respond(chatId, "Verification is required");
+            Logger.LogInformation("Command is available only for verified users. TelegramId={TelegramId}", subscriber.TelegramId);
+            await Notifier.Respond(chatId, "Verification is required. Use /email to verify your account.");
             return WorkflowResult.Finished;
         }
 
@@ -65,7 +66,7 @@ public abstract class CommandWorkflow
 
         if (input.Equals("/cancel", StringComparison.OrdinalIgnoreCase))
         {
-            await Notifier.Respond(chatId, "Command cancelled");
+            await Notifier.Respond(chatId, "Command cancelled.");
             return WorkflowResult.Finished;
         }
 
@@ -90,6 +91,28 @@ public abstract class CommandWorkflow
         }
 
         return DoesAccept(input);
+    }
+
+    protected static bool MatchesCommand(string input, string command)
+    {
+        if (string.IsNullOrWhiteSpace(input) || string.IsNullOrWhiteSpace(command))
+        {
+            return false;
+        }
+
+        var trimmed = input.TrimStart();
+        if (!trimmed.StartsWith(command, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (trimmed.Length == command.Length)
+        {
+            return true;
+        }
+
+        var next = trimmed[command.Length];
+        return char.IsWhiteSpace(next) || next == '@';
     }
 
     public string Data { get; set; }

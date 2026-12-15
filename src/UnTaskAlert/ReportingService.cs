@@ -6,13 +6,19 @@ using UnTaskAlert.Models;
 
 namespace UnTaskAlert;
 
-public class ReportingService(INotifier notifier, IBacklogAccessor backlogAccessor, IPrAccessor prAccessor) : IReportingService
+public class ReportingService(
+    INotifier notifier,
+    IBacklogAccessor backlogAccessor,
+    IPrAccessor prAccessor,
+    IAzureDevOpsConnectionProvider connectionProvider) : IReportingService
 {
     public const int HoursPerDay = 8;
+    private const int MaxDevOpsConcurrency = 6;
 
     private readonly INotifier _notifier = Arg.NotNull(notifier, nameof(notifier));
     private readonly IBacklogAccessor _backlogAccessor = Arg.NotNull(backlogAccessor, nameof(backlogAccessor));
     private readonly IPrAccessor _prAccessor = Arg.NotNull(prAccessor, nameof(prAccessor));
+    private readonly IAzureDevOpsConnectionProvider _connectionProvider = Arg.NotNull(connectionProvider, nameof(connectionProvider));
 
     public async Task CreateWorkHoursReport(Subscriber subscriber, string url, string token, DateTime startDate,
         ILogger log, DateTime? endDate)
@@ -28,23 +34,30 @@ public class ReportingService(INotifier notifier, IBacklogAccessor backlogAccess
         if (isSingleDayReport)
         {
             // For single day reports, provide a detailed view similar to standup
-            await _notifier.SendDetailedTimeReport(subscriber, report, 0, includeSummary: true);
+            await _notifier.SendDetailedTimeReport(subscriber, report, 0, includeSummary: false);
         }
         await SendReport(subscriber, report, log);
     }
 
     public async Task<ActiveTasksInfo> ActiveTasksReport(Subscriber subscriber, string url, string token, DateTime startDate, ILogger log)
     {
-        var orgUrl = new Uri(url);
-
-        var connection = new VssConnection(orgUrl, new VssBasicCredential(string.Empty, token));
+        var connection = _connectionProvider.GetConnection(url, token);
         var activeTaskInfo = await _backlogAccessor.GetActiveWorkItems(connection, subscriber.Email, log);
-        foreach (var taskInfo in activeTaskInfo.TasksInfo)
-        {
-            taskInfo.ActiveTime = (await _backlogAccessor.GetWorkItemActiveTime(connection, taskInfo.Id)).TotalHours;
-            var parent = await _backlogAccessor.GetParentUserStory(connection, taskInfo.Id);
-            taskInfo.Parent = new TaskInfo(parent);
-        }
+        await Parallel.ForEachAsync(
+            activeTaskInfo.TasksInfo,
+            new ParallelOptions { MaxDegreeOfParallelism = MaxDevOpsConcurrency },
+            async (taskInfo, _) =>
+            {
+                var activeTimeTask = _backlogAccessor.GetWorkItemActiveTime(connection, taskInfo.Id);
+                var parentTask = _backlogAccessor.GetParentUserStory(connection, taskInfo.Id);
+                await Task.WhenAll(activeTimeTask, parentTask);
+
+                taskInfo.ActiveTime = activeTimeTask.Result.TotalHours;
+                if (parentTask.Result != null)
+                {
+                    taskInfo.Parent = new TaskInfo(parentTask.Result);
+                }
+            });
 
         await _notifier.ActiveTasks(subscriber, activeTaskInfo);
 
@@ -53,8 +66,7 @@ public class ReportingService(INotifier notifier, IBacklogAccessor backlogAccess
 
     public async Task<ActivePullRequestsInfo> ActivePullRequestsReport(Subscriber subscriber, string url, string token, ILogger log)
     {
-        var orgUrl = new Uri(url);
-        var connection = new VssConnection(orgUrl, new VssBasicCredential(string.Empty, token));
+        var connection = _connectionProvider.GetConnection(url, token);
         var activePrInfo = await _prAccessor.GetActivePullRequests(connection, url, subscriber.Email, subscriber.AzureDevOpsProjects, log);
 
         await _notifier.ActivePullRequests(subscriber, activePrInfo);
@@ -64,8 +76,7 @@ public class ReportingService(INotifier notifier, IBacklogAccessor backlogAccess
 
     public async Task<ActivePullRequestsInfo> ActivePullRequestsApprovalRequestReport(Subscriber subscriber, string url, string token, ILogger log)
     {
-        var orgUrl = new Uri(url);
-        var connection = new VssConnection(orgUrl, new VssBasicCredential(string.Empty, token));
+        var connection = _connectionProvider.GetConnection(url, token);
         var activePrInfo = await _prAccessor.GetActivePullRequests(connection, url, subscriber.Email, subscriber.AzureDevOpsProjects, log);
 
         await _notifier.ActivePullRequestsApprovalRequest(subscriber, activePrInfo);
@@ -95,8 +106,7 @@ public class ReportingService(INotifier notifier, IBacklogAccessor backlogAccess
     {
         long.TryParse(subscriber.TelegramId, out var chatId);
 
-        var orgUrl = new Uri(url);
-        var connection = new VssConnection(orgUrl, new VssBasicCredential(string.Empty, token));
+        var connection = _connectionProvider.GetConnection(url, token);
         var story = await _backlogAccessor.GetWorkItemsById(connection, [storyId], Microsoft.TeamFoundation.WorkItemTracking.WebApi.Models.WorkItemExpand.Relations);
         if (story == null || story.Count == 0)
         {
@@ -154,13 +164,23 @@ public class ReportingService(INotifier notifier, IBacklogAccessor backlogAccess
             await _notifier.Respond(chatId, "No hay child tasks asignadas al mismo usuario que la User Story.");
             return;
         }
-        var results = new List<string>();
-        TimeSpan totalActive = TimeSpan.Zero;
-        foreach (var task in assignedTasks)
+        var taskActiveTimes = new (int Id, string Title, TimeSpan ActiveTime)[assignedTasks.Count];
+        await Parallel.ForEachAsync(
+            Enumerable.Range(0, assignedTasks.Count),
+            new ParallelOptions { MaxDegreeOfParallelism = MaxDevOpsConcurrency },
+            async (index, _) =>
+            {
+                var task = assignedTasks[index];
+                var activeTime = await _backlogAccessor.GetWorkItemActiveTime(connection, task.Id.Value);
+                taskActiveTimes[index] = (task.Id.Value, task.Fields["System.Title"]?.ToString() ?? string.Empty, activeTime);
+            });
+
+        var totalActive = TimeSpan.Zero;
+        var results = new List<string>(taskActiveTimes.Length);
+        foreach (var entry in taskActiveTimes)
         {
-            var activeTime = await _backlogAccessor.GetWorkItemActiveTime(connection, task.Id.Value);
-            totalActive += activeTime;
-            results.Add($"- {task.Id}: {task.Fields["System.Title"]} | Tiempo activo: {activeTime.TotalHours:F2}h");
+            totalActive += entry.ActiveTime;
+            results.Add($"- {entry.Id}: {entry.Title} | Tiempo activo: {entry.ActiveTime.TotalHours:F2}h");
         }
         var msg = $"User Story {storyId} ({userStory.Fields["System.Title"]})\nUsuario asignado: {(assignedToDisplayName ?? assignedToUniqueName)}\n\nChild tasks asignadas a este usuario:\n" + string.Join("\n", results) + $"\n\nTiempo activo total: {totalActive.TotalHours:F2}h";
         await _notifier.Respond(chatId, msg);
@@ -169,43 +189,51 @@ public class ReportingService(INotifier notifier, IBacklogAccessor backlogAccess
     private async Task<TimeReport> GetTimeReport(Subscriber subscriber, string url, string token,
         DateTime startDate, ILogger log, DateTime? endDate)
     {
-        var orgUrl = new Uri(url);
-        var connection = new VssConnection(orgUrl, new VssBasicCredential(string.Empty, token));
+        var connection = _connectionProvider.GetConnection(url, token);
         var workItemsIds = await _backlogAccessor.GetWorkItemsForPeriod(connection, subscriber.Email, startDate, endDate, log);
         var workItems = await _backlogAccessor.GetWorkItemsById(connection, workItemsIds);
 
+        var validWorkItems = workItems.Where(w => w.Id.HasValue).ToList();
+        var itemsBuffer = new WorkItemTime[validWorkItems.Count];
+
+        await Parallel.ForEachAsync(
+            Enumerable.Range(0, validWorkItems.Count),
+            new ParallelOptions { MaxDegreeOfParallelism = MaxDevOpsConcurrency },
+            async (index, _) =>
+            {
+                var workItem = validWorkItems[index];
+                var workItemId = workItem.Id!.Value;
+                var activeTime = await _backlogAccessor.GetWorkItemActiveTime(connection, workItemId);
+
+                if (!workItem.Fields.TryGetValue<double>("Microsoft.VSTS.Scheduling.OriginalEstimate", out var estimated))
+                {
+                    estimated = 0;
+                }
+
+                if (!workItem.Fields.TryGetValue<double>("Microsoft.VSTS.Scheduling.CompletedWork", out var completed))
+                {
+                    completed = 0;
+                }
+
+                var workItemDate = workItem.Fields.TryGetValue("Microsoft.VSTS.Common.ClosedDate", out var field)
+                    ? (DateTime)field
+                    : (DateTime)workItem.Fields["System.ChangedDate"];
+
+                itemsBuffer[index] = new WorkItemTime
+                {
+                    Id = workItemId,
+                    Date = workItemDate,
+                    Title = workItem.Fields["System.Title"]?.ToString() ?? string.Empty,
+                    Active = activeTime.TotalHours,
+                    Estimated = estimated,
+                    Completed = completed,
+                };
+            });
+
         var report = new TimeReport();
-        foreach (var workItem in workItems)
+        foreach (var item in itemsBuffer)
         {
-            if (workItem.Id == null) continue;
-            var workItemId = workItem.Id.Value;
-            var activeTime = await _backlogAccessor.GetWorkItemActiveTime(connection, workItemId);
-
-            if (!workItem.Fields.TryGetValue<double>("Microsoft.VSTS.Scheduling.OriginalEstimate", out var estimated))
-            {
-                estimated = 0;
-            }
-
-            if (!workItem.Fields.TryGetValue<double>("Microsoft.VSTS.Scheduling.CompletedWork", out var completed))
-            {
-                completed = 0;
-            }
-
-            var workItemDate = workItem.Fields.TryGetValue("Microsoft.VSTS.Common.ClosedDate", out var field) ? (DateTime)field
-                : (DateTime)workItem.Fields["System.ChangedDate"];
-
-
-            var item = new WorkItemTime
-            {
-                Id = workItem.Id.GetValueOrDefault(),
-                Date = workItemDate,
-                Title = workItem.Fields["System.Title"].ToString(),
-                Active = activeTime.TotalHours,
-                Estimated = estimated,
-                Completed = completed,
-            };
             report.AddWorkItem(item);
-
             log.LogInformation("{Title} {Estimated:F2} {Completed:F2} {Active:F2}", item.Title, item.Estimated, item.Completed, item.Active);
         }
 
@@ -213,18 +241,20 @@ public class ReportingService(INotifier notifier, IBacklogAccessor backlogAccess
         var reportEndDate = endDate ?? DateTime.UtcNow.Date;
         report.EndDate = reportEndDate;
         report.Expected = GetBusinessDays(startDate, reportEndDate) * (subscriber.HoursPerDay == 0 ? HoursPerDay : subscriber.HoursPerDay);
-        report.HoursOff = GetHoursOff(subscriber, startDate);
+        report.HoursOff = GetHoursOff(subscriber, startDate, reportEndDate);
         return report;
     }
 
-    private static int GetHoursOff(Subscriber subscriber, DateTime startDate)
+    private static int GetHoursOff(Subscriber subscriber, DateTime startDate, DateTime endDate)
     {
         if (subscriber.TimeOff == null)
         {
             return 0;
         }
 
-        var hoursOff = subscriber.TimeOff.Where(i => i.Date >= startDate).Sum(i => i.HoursOff);
+        var hoursOff = subscriber.TimeOff
+            .Where(i => i.Date.Date >= startDate.Date && i.Date.Date <= endDate.Date)
+            .Sum(i => i.HoursOff);
 
         return hoursOff;
     }

@@ -22,6 +22,7 @@ public interface INotifier
     Task AccountVerified(Subscriber subscriber);
     Task CouldNotVerifyAccount(Subscriber subscriber);
     Task Typing(long chatId, CancellationToken cancellationToken);
+    Task AnswerCallbackQuery(string callbackQueryId, string text = null, CancellationToken cancellationToken = default);
     Task RequestEmail(long chatId);
     Task Respond(long chatId, string message);
     Task AccountInfo(Subscriber subscriber);

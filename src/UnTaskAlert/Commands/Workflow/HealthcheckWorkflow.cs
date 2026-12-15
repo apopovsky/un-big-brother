@@ -1,4 +1,4 @@
-﻿using Microsoft.Extensions.DependencyInjection;
+﻿using System.Globalization;
 using UnTaskAlert.Models;
 
 namespace UnTaskAlert.Commands.Workflow;
@@ -10,9 +10,14 @@ public class HealthcheckWorkflow : CommandWorkflow
     protected override async Task<WorkflowResult> PerformStep(string input, Subscriber subscriber, long chatId)
     {
         double threshold = 0;
-        if (input.Length > HealthcheckCommand.Length)
+        var parts = input.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length > 1)
         {
-            double.TryParse(input[HealthcheckCommand.Length..], out threshold);
+            var raw = parts[1].Trim().TrimEnd('%').Replace(',', '.');
+            if (double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) && parsed > 0)
+            {
+                threshold = parsed > 1 ? parsed / 100.0 : parsed;
+            }
         }
 
         await ReportingService.CreateHealthCheckReport(subscriber,
@@ -25,10 +30,5 @@ public class HealthcheckWorkflow : CommandWorkflow
         return WorkflowResult.Finished;
     }
 
-    protected override void InjectDependencies(IServiceScopeFactory serviceScopeFactory)
-    {
-        // no-op
-    }
-
-    protected override bool DoesAccept(string input) => input.StartsWith(HealthcheckCommand, StringComparison.OrdinalIgnoreCase);
+    protected override bool DoesAccept(string input) => MatchesCommand(input, HealthcheckCommand);
 }

@@ -18,10 +18,5 @@ public class ActiveWorkflow : CommandWorkflow
         return WorkflowResult.Finished;
     }
 
-    protected override void InjectDependencies(IServiceScopeFactory serviceScopeFactory)
-    {
-        // no-op
-    }
-
-    protected override bool DoesAccept(string input) => input.StartsWith("/active", StringComparison.OrdinalIgnoreCase);
+    protected override bool DoesAccept(string input) => MatchesCommand(input, "/active");
 }

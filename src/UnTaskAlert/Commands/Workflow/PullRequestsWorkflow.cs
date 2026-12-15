@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.DependencyInjection;
+using UnTaskAlert.Common;
 using UnTaskAlert.Models;
 
 namespace UnTaskAlert.Commands.Workflow;
@@ -26,30 +27,12 @@ public class PullRequestsWorkflow : CommandWorkflow
         }
         catch (InvalidOperationException ex)
         {
-            Logger.LogError(ex, "Failed to query pull requests for {Email}", subscriber.Email);
+            Logger.LogError(ex, "Failed to query pull requests for {Email}", subscriber.Email.MaskEmail());
             await Notifier.Respond(chatId, ex.Message);
         }
 
         return WorkflowResult.Finished;
     }
 
-    protected override void InjectDependencies(IServiceScopeFactory serviceScopeFactory)
-    {
-        // no-op
-    }
-
-    protected override bool DoesAccept(string input)
-    {
-        if (string.IsNullOrWhiteSpace(input))
-        {
-            return false;
-        }
-
-        if (!input.StartsWith("/pr", StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-
-        return input.Length == 3 || char.IsWhiteSpace(input[3]);
-    }
+    protected override bool DoesAccept(string input) => MatchesCommand(input, "/pr");
 }

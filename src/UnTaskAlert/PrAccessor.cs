@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.TeamFoundation.SourceControl.WebApi;
 using Microsoft.VisualStudio.Services.Common;
 using Microsoft.VisualStudio.Services.WebApi;
+using UnTaskAlert.Common;
 using UnTaskAlert.Models;
 
 namespace UnTaskAlert;
@@ -19,7 +20,7 @@ public class PrAccessor(IQueryBuilder queryBuilder) : IPrAccessor
 
         try
         {
-            log.LogInformation("Executing query {Query}", query);
+            log.LogInformation("Executing active pull requests query for user {User}", userEmail.MaskEmail());
 
             var gitClient = await connection.GetClientAsync<GitHttpClient>();
 
@@ -38,11 +39,17 @@ public class PrAccessor(IQueryBuilder queryBuilder) : IPrAccessor
             {
                 prs.AddRange(await gitClient.GetPullRequestsByProjectAsync(project: null, searchCriteria: criteria));
             }
+            else if (projects.Count == 1)
+            {
+                prs.AddRange(await gitClient.GetPullRequestsByProjectAsync(project: projects[0], searchCriteria: criteria));
+            }
             else
             {
-                foreach (var project in projects)
+                var projectResults = await Task.WhenAll(projects.Select(project =>
+                    gitClient.GetPullRequestsByProjectAsync(project: project, searchCriteria: criteria)));
+                foreach (var batch in projectResults)
                 {
-                    prs.AddRange(await gitClient.GetPullRequestsByProjectAsync(project: project, searchCriteria: criteria));
+                    prs.AddRange(batch);
                 }
             }
 
@@ -82,15 +89,15 @@ public class PrAccessor(IQueryBuilder queryBuilder) : IPrAccessor
         }
         catch (VssUnauthorizedException ex)
         {
-            log.LogError(ex, "Unauthorized while executing query {Query} for user {User}", query, userEmail);
+            log.LogError(ex, "Unauthorized while executing active pull requests query for user {User}", userEmail.MaskEmail());
             throw new InvalidOperationException(
                 "Azure DevOps authorization failed while querying pull requests. Ensure the PAT has 'Code (Read)' scope and access to the target repositories.",
                 ex);
         }
         catch (Exception ex)
         {
-            log.LogError(ex, "Exception occurred while executing query {Query} for user {User}", query, userEmail);
-            throw new InvalidOperationException($"Error executing pull request query for user {userEmail}", ex);
+            log.LogError(ex, "Exception occurred while executing active pull requests query for user {User}", userEmail.MaskEmail());
+            throw new InvalidOperationException($"Error executing pull request query for user {userEmail.MaskEmail()}", ex);
         }
     }
 

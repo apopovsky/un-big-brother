@@ -1,58 +1,55 @@
 ﻿using System.Globalization;
-using Microsoft.Extensions.DependencyInjection;
 using UnTaskAlert.Models;
 
 namespace UnTaskAlert.Commands.Workflow;
 
 public abstract class WorkHoursReportWorkflow : CommandWorkflow
 {
-    protected abstract string Command { get; set; }
-    protected abstract DateTime StartDate { get; set; }
-    protected virtual DateTime? EndDate { get; set; }
-
-    protected override void InjectDependencies(IServiceScopeFactory serviceScopeFactory)
-    {
-        // no-op
-    }
+    protected abstract string Command { get; }
+    protected abstract DateTime GetDefaultStartDate();
 
     protected override async Task<WorkflowResult> PerformStep(string input, Subscriber subscriber, long chatId)
     {
+        var startDate = GetDefaultStartDate();
+        DateTime? endDate = null;
+
         var strings = input.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         if (strings.Length > 1 && DateTime.TryParseExact(strings[1],
             DateUtils.AcceptedDateInputFormats,
-                CultureInfo.CurrentCulture,
-                DateTimeStyles.None, out var startDate))
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out var parsedStartDate))
         {
-            StartDate = startDate;
+            startDate = parsedStartDate;
         }
         else if (strings.Length > 1 && TryParseMonth(strings[1], out var month))
         {
-            StartDate = GetStartOfMonth(month);
-            EndDate = GetEndOfMonth(month);
+            startDate = GetStartOfMonth(month);
+            endDate = GetEndOfMonth(month);
         }
 
         if (strings.Length > 2 && DateTime.TryParseExact(strings[2],
         DateUtils.AcceptedDateInputFormats,
-                CultureInfo.CurrentCulture,
-                DateTimeStyles.None, out var endDate))
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out var parsedEndDate))
         {
-            EndDate = endDate;
+            endDate = parsedEndDate;
         }
         else if (strings.Length > 2 && TryParseMonth(strings[2], out var month))
         {
-            EndDate = GetEndOfMonth(month);
+            endDate = GetEndOfMonth(month);
         }
 
         await ReportingService.CreateWorkHoursReport(subscriber,
             Config.AzureDevOpsAddress,
             Config.AzureDevOpsAccessToken,
-            StartDate,
-            Logger, EndDate);
+            startDate,
+            Logger,
+            endDate);
 
         return WorkflowResult.Finished;
     }
 
-    protected override bool DoesAccept(string input) => input.StartsWith(Command, StringComparison.OrdinalIgnoreCase);
+    protected override bool DoesAccept(string input) => MatchesCommand(input, Command);
 
     private static bool TryParseMonth(string input, out int month)
     {
@@ -118,25 +115,24 @@ public abstract class WorkHoursReportWorkflow : CommandWorkflow
 
 public class DayWorkflow : WorkHoursReportWorkflow
 {
-    protected override string Command { get; set; } = "/day";
-    protected override DateTime StartDate { get; set; } = DateTime.Today;
+    protected override string Command => "/day";
+    protected override DateTime GetDefaultStartDate() => DateTime.Today;
 }
 
 public class WeekWorkflow : WorkHoursReportWorkflow
 {
-    protected override string Command { get; set; } = "/week";
-    protected override DateTime StartDate { get; set; } = DateUtils.StartOfWeek();
+    protected override string Command => "/week";
+    protected override DateTime GetDefaultStartDate() => DateUtils.StartOfWeek();
 }
 
 public class MonthWorkflow : WorkHoursReportWorkflow
 {
-    protected override string Command { get; set; } = "/month";
-    protected override DateTime StartDate { get; set; } = DateUtils.StartOfMonth();
-
+    protected override string Command => "/month";
+    protected override DateTime GetDefaultStartDate() => DateUtils.StartOfMonth();
 }
 
 public class YearWorkflow : WorkHoursReportWorkflow
 {
-    protected override string Command { get; set; } = "/year";
-    protected override DateTime StartDate { get; set; } = new(DateTime.Today.Year, 1, 1);
+    protected override string Command => "/year";
+    protected override DateTime GetDefaultStartDate() => new(DateTime.Today.Year, 1, 1);
 }

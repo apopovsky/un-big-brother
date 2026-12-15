@@ -1,94 +1,129 @@
-﻿using Microsoft.Azure.Cosmos;
-using Microsoft.Extensions.DependencyInjection;
+﻿using System.Net;
+using Microsoft.Azure.Cosmos;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
-using UnTaskAlert.Common;
 using UnTaskAlert.Models;
 
-namespace UnTaskAlert
+namespace UnTaskAlert;
+
+public interface ICosmosContainerProvider
 {
-    public class DbAccessor : IDbAccessor
+    Task<Container> GetContainerAsync(CancellationToken cancellationToken = default);
+}
+
+public sealed class CosmosContainerProvider(CosmosClient cosmosClient, ILogger<CosmosContainerProvider> logger)
+    : ICosmosContainerProvider, IDisposable
+{
+    private const string DatabaseId = "UnBigBrotherDatabase";
+    private const string ContainerId = "UnBigBrotherContainer";
+
+    private readonly SemaphoreSlim _initLock = new(1, 1);
+    private Container _container;
+
+    public async Task<Container> GetContainerAsync(CancellationToken cancellationToken = default)
     {
-        private readonly CosmosClient _cosmosClient;
-        private readonly Container _container;
-
-        // The name of the database and container we will create
-        private const string DatabaseId = "UnBigBrotherDatabase";
-        private const string ContainerId = "UnBigBrotherContainer";
-
-        private readonly Config _config;
-        private readonly IServiceScopeFactory _serviceScopeFactory;
-        private readonly ILoggerFactory _loggerFactory;
-        private readonly ILogger<DbAccessor> _logger;
-
-        public DbAccessor(CosmosClient cosmosClient, IServiceScopeFactory scopeFactory, IOptions<Config> options, ILoggerFactory loggerFactory)
+        if (_container != null)
         {
-            _cosmosClient = cosmosClient;
-            _config = Arg.NotNull(options.Value, nameof(options.Value));
-            _serviceScopeFactory = scopeFactory;
-            _loggerFactory = loggerFactory;
-            _logger = _loggerFactory.CreateLogger<DbAccessor>();
-
-            // Initialize the database and container
-            var database = InitializeDatabaseAsync().GetAwaiter().GetResult();
-            _container = InitializeContainerAsync(database).GetAwaiter().GetResult();
+            return _container;
         }
 
-        public async Task AddOrUpdateSubscriber(Subscriber subscriber, CancellationToken cancellationToken)
+        await _initLock.WaitAsync(cancellationToken);
+        try
         {
-            await _container.UpsertItemAsync(subscriber, cancellationToken: cancellationToken);
+            if (_container != null)
+            {
+                return _container;
+            }
+
+            var databaseResponse = await cosmosClient.CreateDatabaseIfNotExistsAsync(DatabaseId, cancellationToken: cancellationToken);
+            var containerResponse = await databaseResponse.Database.CreateContainerIfNotExistsAsync(ContainerId, "/TelegramId", cancellationToken: cancellationToken);
+            _container = containerResponse.Container;
+            return _container;
+        }
+        catch (CosmosException ex)
+        {
+            logger.LogError(ex, "Failed to initialize Cosmos DB database/container.");
+            throw;
+        }
+        finally
+        {
+            _initLock.Release();
+        }
+    }
+
+    public void Dispose() => _initLock.Dispose();
+}
+
+public class DbAccessor(ICosmosContainerProvider containerProvider, ILogger<DbAccessor> logger) : IDbAccessor
+{
+    public async Task AddOrUpdateSubscriber(Subscriber subscriber, CancellationToken cancellationToken)
+    {
+        var container = await containerProvider.GetContainerAsync(cancellationToken);
+        await container.UpsertItemAsync(subscriber, cancellationToken: cancellationToken);
+    }
+
+    public async Task<Subscriber> GetSubscriberById(string telegramId, ILogger log)
+    {
+        if (string.IsNullOrWhiteSpace(telegramId))
+        {
+            return null;
         }
 
-        public Task<Subscriber> GetSubscriberById(string telegramId, ILogger logger)
-        {
-            var result = _container
-                .GetItemLinqQueryable<Subscriber>(allowSynchronousQueryExecution: true)
-                .Where(i => i.TelegramId == telegramId)
-                .ToList();
+        var container = await containerProvider.GetContainerAsync();
 
-            var subscriber = result.SingleOrDefault();
-            return Task.FromResult(subscriber);
+        var query = new QueryDefinition("SELECT * FROM c WHERE c.id = @id")
+            .WithParameter("@id", telegramId);
+
+        using var iterator = container.GetItemQueryIterator<Subscriber>(query, requestOptions: new QueryRequestOptions { MaxItemCount = 1 });
+        while (iterator.HasMoreResults)
+        {
+            var response = await iterator.ReadNextAsync();
+            var subscriber = response.FirstOrDefault();
+            if (subscriber != null)
+            {
+                return subscriber;
+            }
         }
 
-        public Task<List<Subscriber>> GetSubscribers()
-        {
-            var result = _container.GetItemLinqQueryable<Subscriber>(allowSynchronousQueryExecution: true)
-                .ToList();
+        return null;
+    }
 
-            return Task.FromResult(result);
+    public async Task<List<Subscriber>> GetSubscribers()
+    {
+        var container = await containerProvider.GetContainerAsync();
+        var results = new List<Subscriber>();
+
+        using var iterator = container.GetItemQueryIterator<Subscriber>(new QueryDefinition("SELECT * FROM c"));
+        while (iterator.HasMoreResults)
+        {
+            var response = await iterator.ReadNextAsync();
+            results.AddRange(response);
         }
 
-        public Task DeleteIfExists(Subscriber subscriber) => throw new NotImplementedException();
+        return results;
+    }
 
-        private async Task<Database> InitializeDatabaseAsync()
+    public async Task DeleteIfExists(Subscriber subscriber)
+    {
+        if (subscriber == null || string.IsNullOrWhiteSpace(subscriber.TelegramId))
+        {
+            return;
+        }
+
+        var container = await containerProvider.GetContainerAsync();
+
+        try
+        {
+            await container.DeleteItemAsync<Subscriber>(subscriber.TelegramId, new PartitionKey(subscriber.TelegramId));
+        }
+        catch (CosmosException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
         {
             try
             {
-                // Create the database if it does not exist
-                var databaseResponse = await _cosmosClient.CreateDatabaseIfNotExistsAsync(DatabaseId);
-                return databaseResponse.Database;
+                await container.DeleteItemAsync<Subscriber>(subscriber.TelegramId, PartitionKey.None);
             }
-            catch (CosmosException ex)
+            catch (CosmosException notFound) when (notFound.StatusCode == HttpStatusCode.NotFound)
             {
-                // Log the exception
-                _logger.LogError(ex, "Failed to create or retrieve the Cosmos DB database.");
-                throw;
-            }
-        }
-
-        private async Task<Container> InitializeContainerAsync(Database database)
-        {
-            try
-            {
-                // Create the container if it does not exist
-                var containerResponse = await database.CreateContainerIfNotExistsAsync(ContainerId, "/TelegramId");
-                return containerResponse.Container;
-            }
-            catch (CosmosException ex)
-            {
-                // Log the exception
-                _logger.LogError(ex, "Failed to create or retrieve the Cosmos DB container.");
-                throw;
+                logger.LogInformation("Subscriber {TelegramId} was already deleted.", subscriber.TelegramId);
             }
         }
     }

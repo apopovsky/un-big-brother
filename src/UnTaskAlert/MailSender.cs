@@ -42,8 +42,8 @@ public class MailSender(IOptions<Config> options) : IMailSender
         new()
         {
             Host = _config.Smtp,
-            Port = 587,
-            EnableSsl = true,
+            Port = _config.SmtpPort > 0 ? _config.SmtpPort : 587,
+            EnableSsl = _config.SmtpSSL,
             DeliveryMethod = SmtpDeliveryMethod.Network,
             UseDefaultCredentials = false,
             Credentials = new NetworkCredential(_config.EMailUser, _config.EMailPassword),

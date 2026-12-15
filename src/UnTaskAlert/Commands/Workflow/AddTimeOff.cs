@@ -8,12 +8,7 @@ public class AddTimeOff : CommandWorkflow
 {
     private static readonly string[] validFormats = DateUtils.AcceptedDateInputFormats;
 
-    protected override void InjectDependencies(IServiceScopeFactory serviceScopeFactory)
-    {
-        // no-op
-    }
-
-    protected override bool DoesAccept(string input) => input.StartsWith("/addtimeoff", StringComparison.OrdinalIgnoreCase);
+    protected override bool DoesAccept(string input) => MatchesCommand(input, "/addtimeoff");
 
     protected override async Task<WorkflowResult> PerformStep(string input, Subscriber subscriber, long chatId)
     {

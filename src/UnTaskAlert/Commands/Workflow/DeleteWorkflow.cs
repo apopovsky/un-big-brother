@@ -1,6 +1,6 @@
 ﻿using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
+using UnTaskAlert.Common;
 using UnTaskAlert.Models;
 
 namespace UnTaskAlert.Commands.Workflow;
@@ -11,32 +11,39 @@ public class DeleteWorkflow : CommandWorkflow
 
     private enum Steps
     {
-        Confirm = 0,
+        AskConfirmation = 0,
+        Confirm = 1,
     }
 
     protected override async Task<WorkflowResult> PerformStep(string input, Subscriber subscriber, long chatId)
     {
-        if (CurrentStep == (int)Steps.Confirm)
+        if (CurrentStep == (int)Steps.AskConfirmation)
         {
-            await Notifier.Respond(chatId, "Are you sure? (Y/N)");
+            CurrentStep = (int)Steps.Confirm;
+            await Notifier.Respond(chatId, "Are you sure you want to delete your account? Reply Y/N (or /cancel).");
             return WorkflowResult.Continue;
         }
 
-        if (!input.Equals("y", StringComparison.OrdinalIgnoreCase) &&
-            !input.Equals("yes", StringComparison.OrdinalIgnoreCase)) return WorkflowResult.Finished;
-            
-        Logger.LogInformation("Deleting subscriber '{id}'", subscriber.TelegramId);
+        var answer = (input ?? string.Empty).Trim();
+        if (!answer.Equals("y", StringComparison.OrdinalIgnoreCase) &&
+            !answer.Equals("yes", StringComparison.OrdinalIgnoreCase))
+        {
+            await Notifier.Respond(chatId, "Account deletion cancelled.");
+            return WorkflowResult.Finished;
+        }
+
+        Logger.LogInformation("Deleting subscriber '{TelegramId}'", subscriber.TelegramId);
         await _dbAccessor.DeleteIfExists(subscriber);
+        subscriber.IsDeleted = true;
+        await Notifier.Respond(chatId, "Your account has been deleted.");
 
         return WorkflowResult.Finished;
     }
 
-    protected override void InjectDependencies(IServiceScopeFactory serviceScopeFactory)
+    protected override void InjectDependencies(IServiceProvider serviceProvider)
     {
-        var serviceProvider = serviceScopeFactory.CreateScope().ServiceProvider;
-        var options = serviceProvider.GetService<IOptions<Config>>();
-        _dbAccessor = serviceProvider.GetService<IDbAccessor>();
+        _dbAccessor = Arg.NotNull(serviceProvider.GetService<IDbAccessor>(), $"{nameof(IDbAccessor)} is not resolved");
     }
 
-    protected override bool DoesAccept(string input) => input.StartsWith("/delete", StringComparison.OrdinalIgnoreCase);
+    protected override bool DoesAccept(string input) => MatchesCommand(input, "/delete");
 }

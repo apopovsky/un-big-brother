@@ -13,7 +13,7 @@ public class TimeReport
     public double TotalCompleted { get; set; }
     public double TotalActive { get; set; }
     public double Expected { get; set; }
-    public double TotalOffset => Math.Abs((TotalCompleted - TotalActive) / TotalActive);
+    public double TotalOffset => TotalActive <= 0 ? 0 : Math.Abs((TotalCompleted - TotalActive) / TotalActive);
     public DateTime StartDate { get; set; }
     public DateTime EndDate { get; set; }
     public string ReportDate => StartDate.ToString("MMMM yyyy");
@@ -39,5 +39,5 @@ public class WorkItemTime
     public double Completed { get; set; }
     public double Active { get; set; }
     public DateTime Date { get; set; }
-    public double Offset => Math.Abs((Active - Completed) / Active);
+    public double Offset => Active <= 0 ? 0 : Math.Abs((Active - Completed) / Active);
 }

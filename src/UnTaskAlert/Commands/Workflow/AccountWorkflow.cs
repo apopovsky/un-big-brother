@@ -19,14 +19,13 @@ public class AccountWorkflow : CommandWorkflow
 
     public override bool IsVerificationRequired => false;
 
-    protected override void InjectDependencies(IServiceScopeFactory serviceScopeFactory)
+    protected override void InjectDependencies(IServiceProvider serviceProvider)
     {
-        var serviceProvider = serviceScopeFactory.CreateScope().ServiceProvider;
         _pinGenerator = Arg.NotNull(serviceProvider.GetService<IPinGenerator>(), $"{nameof(IPinGenerator)} is not resolved");
         _mailSender = Arg.NotNull(serviceProvider.GetService<IMailSender>(), $"{nameof(IMailSender)} is not resolved");
     }
 
-    protected override bool DoesAccept(string input) => input.StartsWith("/email", StringComparison.OrdinalIgnoreCase);
+    protected override bool DoesAccept(string input) => MatchesCommand(input, "/email");
 
     protected override async Task<WorkflowResult> PerformStep(string input, Subscriber subscriber, long chatId)
     {
@@ -89,7 +88,7 @@ public class AccountWorkflow : CommandWorkflow
 
     private async Task<bool> VerifyAccount(Subscriber subscriber, int code)
     {
-        Logger.LogInformation("Verifying account for {Email}, entered PIN is '{Code}'.", subscriber.Email, code);
+        Logger.LogInformation("Verifying account for TelegramId={TelegramId}.", subscriber.TelegramId);
 
         if (subscriber.IsVerified)
         {

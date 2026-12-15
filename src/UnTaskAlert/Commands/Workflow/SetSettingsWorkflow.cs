@@ -26,11 +26,12 @@ public class SetSettingsWorkflow : CommandWorkflow
 
         if (CurrentStep == (int)Steps.Start)
         {
-            // Allow one-shot usage: "/setsettings Setting=value"
+            // Allow one-shot usage: "/setsettings Setting=value" or "/setsettings@BotName Setting=value"
             var afterCommand = input.Trim();
             if (afterCommand.StartsWith("/setsettings", StringComparison.OrdinalIgnoreCase))
             {
-                afterCommand = afterCommand["/setsettings".Length..].Trim();
+                var firstSpace = afterCommand.IndexOfAny([' ', '\t', '\r', '\n']);
+                afterCommand = firstSpace >= 0 ? afterCommand[(firstSpace + 1)..].Trim() : string.Empty;
             }
 
             if (!string.IsNullOrWhiteSpace(afterCommand) && afterCommand.Contains('=', StringComparison.Ordinal))
@@ -194,9 +195,5 @@ public class SetSettingsWorkflow : CommandWorkflow
         return success;
     }
 
-    protected override void InjectDependencies(IServiceScopeFactory serviceScopeFactory)
-    {
-    }
-
-    protected override bool DoesAccept(string input) => input.StartsWith("/setsettings", StringComparison.OrdinalIgnoreCase);
+    protected override bool DoesAccept(string input) => MatchesCommand(input, "/setsettings");
 }

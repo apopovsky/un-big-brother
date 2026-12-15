@@ -57,31 +57,40 @@ public class TelegramBotBackgroundService : BackgroundService
 
     private async Task HandleUpdateAsync(ITelegramBotClient botClient, Update update, CancellationToken cancellationToken)
     {
-        _logger.LogTrace("Handling update: {Update}", update);
-        if (update.Type == UpdateType.Message)
+        _logger.LogTrace("Handling update: {UpdateType}", update.Type);
+        if (update.Type is not (UpdateType.Message or UpdateType.CallbackQuery))
         {
-            try
-            {
-                _logger.LogInformation("Message received from: {From}. Message: {Text}", update.Message?.From, update.Message?.Text);
+            return;
+        }
 
-                // Crear un scope para resolver dependencias scoped
-                using var scope = _serviceScopeFactory.CreateScope();
-                var commandProcessor = scope.ServiceProvider.GetRequiredService<ICommandProcessor>();
+        var chatId = update.Type == UpdateType.Message
+            ? update.Message?.Chat?.Id
+            : update.CallbackQuery?.Message?.Chat?.Id;
 
-                await commandProcessor.Process(update, _logger, cancellationToken);
-            }
-            catch (Exception exception)
+        try
+        {
+            _logger.LogInformation("Update received. Type={UpdateType}, ChatId={ChatId}", update.Type, chatId);
+
+            // Crear un scope para resolver dependencias scoped
+            using var scope = _serviceScopeFactory.CreateScope();
+            var commandProcessor = scope.ServiceProvider.GetRequiredService<ICommandProcessor>();
+
+            await commandProcessor.Process(update, _logger, cancellationToken);
+        }
+        catch (Exception exception)
+        {
+            Debug.WriteLine(exception.ToString());
+            _logger.LogError(exception, "Error processing the update.");
+            if (chatId.HasValue)
             {
-                Debug.WriteLine(exception.ToString());
-                _logger.LogError(exception, "Error processing the update.");
                 try
                 {
-                    await _botClient.SendMessage(update.Message!.Chat.Id, "Could not process your request", cancellationToken: cancellationToken);
+                    await _botClient.SendMessage(chatId.Value, "Could not process your request.", cancellationToken: cancellationToken);
                 }
                 catch (Exception e)
                 {
                     Debug.WriteLine(e.ToString());
-                    _logger.LogError(e, "Error processing the bot request.");
+                    _logger.LogError(e, "Error sending error response.");
                 }
             }
         }

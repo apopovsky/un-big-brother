@@ -2,6 +2,7 @@
 using Microsoft.TeamFoundation.WorkItemTracking.WebApi;
 using Microsoft.TeamFoundation.WorkItemTracking.WebApi.Models;
 using Microsoft.VisualStudio.Services.WebApi;
+using UnTaskAlert.Common;
 using UnTaskAlert.Models;
 
 namespace UnTaskAlert;
@@ -17,7 +18,7 @@ public class BacklogAccessor(IQueryBuilder queryBuilder) : IBacklogAccessor
         var client = await connection.GetClientAsync<WorkItemTrackingHttpClient>();
         try
         {
-            log.LogInformation("Executing query {Query}", query);
+            log.LogInformation("Executing active work items query for user {User}", name.MaskEmail());
             var queryResult = await client.QueryByWiqlAsync(wiql);
             IList<WorkItem> tasks = new List<WorkItem>();
             if (queryResult.WorkItems.Any())
@@ -38,8 +39,70 @@ public class BacklogAccessor(IQueryBuilder queryBuilder) : IBacklogAccessor
         }
         catch (Exception ex)
         {
-            log.LogError(ex, "Exception occurred while executing query {Query} for user {User}", query, name);
-            throw new InvalidOperationException($"Error executing query for user {name}", ex);
+            log.LogError(ex, "Exception occurred while executing active work items query for user {User}", name.MaskEmail());
+            throw new InvalidOperationException($"Error executing active work items query for user {name.MaskEmail()}", ex);
+        }
+    }
+
+    public async Task<Dictionary<string, ActiveTasksInfo>> GetAllActiveWorkItems(VssConnection connection, ILogger log)
+    {
+        var query = queryBuilder.GetAllActiveWorkItemsQuery();
+        var wiql = new Wiql { Query = query };
+        var client = await connection.GetClientAsync<WorkItemTrackingHttpClient>();
+
+        try
+        {
+            log.LogInformation("Executing global active work items query");
+            var queryResult = await client.QueryByWiqlAsync(wiql);
+            var ids = queryResult.WorkItems.Select(w => w.Id).ToList();
+            if (ids.Count == 0)
+            {
+                return new Dictionary<string, ActiveTasksInfo>(StringComparer.OrdinalIgnoreCase);
+            }
+
+            var workItems = await GetWorkItemsById(connection, ids, WorkItemExpand.Fields);
+            var grouped = new Dictionary<string, ActiveTasksInfo>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var item in workItems)
+            {
+                if (item.Id == null || !item.Fields.TryGetValue("System.AssignedTo", out var assignedObj) || assignedObj == null)
+                {
+                    continue;
+                }
+
+                var uniqueName = assignedObj is IdentityRef identity
+                    ? identity.UniqueName
+                    : assignedObj.ToString();
+
+                if (string.IsNullOrWhiteSpace(uniqueName))
+                {
+                    continue;
+                }
+
+                uniqueName = uniqueName.Trim();
+
+                if (!grouped.TryGetValue(uniqueName, out var info))
+                {
+                    info = new ActiveTasksInfo
+                    {
+                        User = uniqueName,
+                        TasksInfo = new List<TaskInfo>(),
+                    };
+                    grouped[uniqueName] = info;
+                }
+
+                var title = item.Fields.TryGetValue("System.Title", out var titleObj) ? titleObj?.ToString() : string.Empty;
+                info.TasksInfo.Add(new TaskInfo { Id = item.Id.Value, Title = title });
+                info.ActiveTaskCount = info.TasksInfo.Count;
+            }
+
+            log.LogInformation("Global active query found {TaskCount} active tasks across {UserCount} users.", workItems.Count, grouped.Count);
+            return grouped;
+        }
+        catch (Exception ex)
+        {
+            log.LogError(ex, "Exception occurred while executing global active work items query");
+            throw new InvalidOperationException("Error executing global active work items query", ex);
         }
     }
 
@@ -53,14 +116,14 @@ public class BacklogAccessor(IQueryBuilder queryBuilder) : IBacklogAccessor
         var client = await connection.GetClientAsync<WorkItemTrackingHttpClient>();
         try
         {
-            log.LogInformation("Executing query {Query}", query);
+            log.LogInformation("Executing period work items query for user {UserName} ({From:yyyy-MM-dd}..{To:yyyy-MM-dd})", username.MaskEmail(), dateTime, dateTo ?? DateTime.UtcNow);
             var result = await client.QueryByWiqlAsync(wiql, timePrecision: true);
             return result.WorkItems.Select(w => w.Id).ToList();
         }
         catch (Exception ex)
         {
-            log.LogError(ex, "Exception occurred while executing query {Query} for user {UserName}", query, username);
-            throw new InvalidOperationException($"Error executing query for user {username}", ex);
+            log.LogError(ex, "Exception occurred while executing period work items query for user {UserName}", username.MaskEmail());
+            throw new InvalidOperationException($"Error executing period work items query for user {username.MaskEmail()}", ex);
         }
     }
 
@@ -71,13 +134,22 @@ public class BacklogAccessor(IQueryBuilder queryBuilder) : IBacklogAccessor
 
     public async Task<IList<WorkItem>> GetWorkItemsById(VssConnection connection, List<int> workItemsIds, WorkItemExpand expand = WorkItemExpand.Fields)
     {
-        if (!workItemsIds.Any())
+        if (workItemsIds == null || workItemsIds.Count == 0)
         {
             return Array.Empty<WorkItem>();
         }
 
+        const int batchSize = 200;
         var client = await connection.GetClientAsync<WorkItemTrackingHttpClient>();
-        return await client.GetWorkItemsAsync(workItemsIds, expand: expand);
+        if (workItemsIds.Count <= batchSize)
+        {
+            return await client.GetWorkItemsAsync(workItemsIds, expand: expand);
+        }
+
+        var chunks = workItemsIds.Chunk(batchSize).ToList();
+        var batchTasks = chunks.Select(chunk => client.GetWorkItemsAsync(chunk, expand: expand));
+        var results = await Task.WhenAll(batchTasks);
+        return results.SelectMany(r => r).ToList();
     }
 
     public async Task<IList<WorkItemUpdate>> GetWorkItemUpdates(VssConnection connection, int workItemId)

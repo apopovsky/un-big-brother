@@ -1,5 +1,4 @@
-﻿using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
+﻿using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Telegram.Bot.Types;
 using Telegram.Bot.Types.Enums;
@@ -14,33 +13,18 @@ public class CommandProcessor(
     IDbAccessor dbAccessor,
     IPinGenerator pinGenerator,
     IOptions<Config> options,
-    IServiceScopeFactory scopeFactory)
+    IServiceProvider serviceProvider,
+    IEnumerable<CommandWorkflow> registeredWorkflows)
     : ICommandProcessor
 {
     private readonly INotifier _notifier = Arg.NotNull(notifier, nameof(notifier));
     private readonly Config _config = Arg.NotNull(options.Value, nameof(options));
     private readonly IDbAccessor _dbAccessor = Arg.NotNull(dbAccessor, nameof(dbAccessor));
     private readonly IPinGenerator _pinGenerator = Arg.NotNull(pinGenerator, nameof(pinGenerator));
-    private readonly IServiceScopeFactory _scopeFactory = Arg.NotNull(scopeFactory, nameof(scopeFactory));
+    private readonly IServiceProvider _serviceProvider = Arg.NotNull(serviceProvider, nameof(serviceProvider));
+    private readonly IReadOnlyList<CommandWorkflow> _workflows = Arg.NotNull(registeredWorkflows, nameof(registeredWorkflows)).ToList();
 
     private const int PauseBeforeAnswer = 1000;
-
-    private static string MaskEmail(string email)
-    {
-        if (string.IsNullOrWhiteSpace(email))
-        {
-            return string.Empty;
-        }
-
-        var at = email.IndexOf('@');
-        if (at <= 1)
-        {
-            return "***";
-        }
-
-        var domain = at >= 0 ? email[at..] : string.Empty;
-        return $"{email[0]}***{domain}";
-    }
 
     private static void ClearActiveWorkflow(Subscriber subscriber)
     {
@@ -60,30 +44,51 @@ public class CommandProcessor(
         subscriber.ActiveWorkflowData = workflow.Data;
     }
 
-
-    // Inside the CommandProcessor class constructor, add the following code
-
     public async Task Process(Update update, ILogger log, CancellationToken cancellationToken)
     {
-        if (update.Type != UpdateType.Message)
+        if (update == null)
         {
             return;
         }
 
-        var input = update.Message?.Text;
-        if (string.IsNullOrWhiteSpace(input))
+        long chatId;
+        string input;
+        var isCallback = false;
+
+        if (update.Type == UpdateType.Message)
+        {
+            input = update.Message?.Text;
+            if (string.IsNullOrWhiteSpace(input) || update.Message?.Chat == null)
+            {
+                return;
+            }
+            chatId = update.Message.Chat.Id;
+        }
+        else if (update.Type == UpdateType.CallbackQuery)
+        {
+            var callback = update.CallbackQuery;
+            input = callback?.Data;
+            if (callback == null || string.IsNullOrWhiteSpace(input) || callback.Message?.Chat == null)
+            {
+                return;
+            }
+
+            chatId = callback.Message.Chat.Id;
+            isCallback = true;
+            await _notifier.AnswerCallbackQuery(callback.Id, cancellationToken: cancellationToken);
+        }
+        else
         {
             return;
         }
 
-        var chatId = update.Message.Chat.Id;
-
-        log.LogInformation("Processing message. chatId={ChatId}", chatId);
+        log.LogInformation("Processing {UpdateType}. chatId={ChatId}", update.Type, chatId);
         await _notifier.Typing(chatId, cancellationToken);
 
-        var subscriber = await _dbAccessor.GetSubscriberById(update.Message.Chat.Id.ToString(), log);
+        var subscriber = await _dbAccessor.GetSubscriberById(chatId.ToString(), log);
+        var isNewUser = subscriber == null;
 
-        if (subscriber == null)
+        if (isNewUser)
         {
             subscriber = await NewUserFlow(chatId, log, cancellationToken);
         }
@@ -106,7 +111,7 @@ public class CommandProcessor(
                 }
                 else
                 {
-                    restored.Inject(_scopeFactory, _config, log);
+                    restored.Inject(_serviceProvider, _config, log);
                     subscriber.ActiveWorkflow = restored;
                 }
             }
@@ -121,7 +126,7 @@ public class CommandProcessor(
             subscriber.TelegramId,
             subscriber.IsVerified,
             subscriber.VerificationAttempts,
-            MaskEmail(subscriber.Email));
+            subscriber.Email.MaskEmail());
 
         if (input.StartsWith("/abort", StringComparison.OrdinalIgnoreCase))
         {
@@ -129,54 +134,52 @@ public class CommandProcessor(
             {
                 ClearActiveWorkflow(subscriber);
                 await _dbAccessor.AddOrUpdateSubscriber(subscriber, cancellationToken);
-                await _notifier.Respond(chatId, "Command aborted");
+                await _notifier.Respond(chatId, "Command aborted.");
             }
             else
             {
-                await _notifier.Respond(chatId, "No active command");
+                await _notifier.Respond(chatId, "No active command.");
             }
 
             return;
         }
 
-        if (subscriber.ActiveWorkflow is { IsExpired: false })
+        // Inline button callbacks always execute their target command cleanly, bypassing stale multi-step workflows
+        if (!isCallback && subscriber.ActiveWorkflow is { IsExpired: false })
         {
-            var result = await subscriber.ActiveWorkflow.Step(input, subscriber, update.Message.Chat.Id, cancellationToken);
+            var activeWorkflow = subscriber.ActiveWorkflow;
+            var result = await activeWorkflow.Step(input, subscriber, chatId, cancellationToken);
+            if (subscriber.IsDeleted)
+            {
+                return;
+            }
+
             if (result == WorkflowResult.Finished)
             {
                 ClearActiveWorkflow(subscriber);
             }
             else
             {
-                PersistActiveWorkflowState(subscriber, subscriber.ActiveWorkflow);
+                PersistActiveWorkflowState(subscriber, activeWorkflow);
             }
             await _dbAccessor.AddOrUpdateSubscriber(subscriber, cancellationToken);
             return;
         }
 
-        var workflows = new CommandWorkflow[]
+        var commandWorkflow = ProcessInput(input, log);
+        if (commandWorkflow == null)
         {
-            new SnoozeAlertWorkflow(),
-            new SetSettingsWorkflow(),
-            new ActiveWorkflow(),
-            new PullRequestsWorkflow(),
-            new PullRequestsApprovalWorkflow(),
-            new StandupWorkflow(),
-            new DayWorkflow(),
-            new WeekWorkflow(),
-            new MonthWorkflow(),
-            new YearWorkflow(),
-            new HealthcheckWorkflow(),
-            new InfoWorkflow(),
-            new AddTimeOff(),
-            new DeleteWorkflow(),
-            new AccountWorkflow(),
-            new StoryInfoWorkflow(),
-        };
+            log.LogInformation("Unrecognized command from chatId={ChatId}.", chatId);
+            await _notifier.Respond(chatId, "I didn't recognize that command. Use /help to see the available commands.");
+            return;
+        }
 
-        var commandWorkflow = ProcessInput(input, log, workflows) ?? throw new InvalidOperationException($"The bot is lost and doesn't know what to do. chatId '{subscriber.TelegramId}'.");
+        var workflowResult = await commandWorkflow.Step(input, subscriber, chatId, cancellationToken);
 
-        var workflowResult = await commandWorkflow.Step(input, subscriber, update.Message.Chat.Id, cancellationToken);
+        if (subscriber.IsDeleted)
+        {
+            return;
+        }
 
         if (workflowResult == WorkflowResult.Finished)
         {
@@ -189,41 +192,22 @@ public class CommandProcessor(
         await _dbAccessor.AddOrUpdateSubscriber(subscriber, cancellationToken);
     }
 
-    private static CommandWorkflow TryRestoreWorkflow(string workflowName)
+    private CommandWorkflow TryRestoreWorkflow(string workflowName)
     {
         if (string.IsNullOrWhiteSpace(workflowName))
         {
             return null;
         }
 
-        return workflowName switch
-        {
-            "UnTaskAlert.Commands.Workflow.SnoozeAlertWorkflow" => new SnoozeAlertWorkflow(),
-            "UnTaskAlert.Commands.Workflow.SetSettingsWorkflow" => new SetSettingsWorkflow(),
-            "UnTaskAlert.Commands.Workflow.ActiveWorkflow" => new ActiveWorkflow(),
-            "UnTaskAlert.Commands.Workflow.PullRequestsWorkflow" => new PullRequestsWorkflow(),
-            "UnTaskAlert.Commands.Workflow.PullRequestsApprovalWorkflow" => new PullRequestsApprovalWorkflow(),
-            "UnTaskAlert.Commands.Workflow.StandupWorkflow" => new StandupWorkflow(),
-            "UnTaskAlert.Commands.Workflow.DayWorkflow" => new DayWorkflow(),
-            "UnTaskAlert.Commands.Workflow.WeekWorkflow" => new WeekWorkflow(),
-            "UnTaskAlert.Commands.Workflow.MonthWorkflow" => new MonthWorkflow(),
-            "UnTaskAlert.Commands.Workflow.YearWorkflow" => new YearWorkflow(),
-            "UnTaskAlert.Commands.Workflow.HealthcheckWorkflow" => new HealthcheckWorkflow(),
-            "UnTaskAlert.Commands.Workflow.InfoWorkflow" => new InfoWorkflow(),
-            "UnTaskAlert.Commands.Workflow.AddTimeOff" => new AddTimeOff(),
-            "UnTaskAlert.Commands.Workflow.DeleteWorkflow" => new DeleteWorkflow(),
-            "UnTaskAlert.Commands.Workflow.AccountWorkflow" => new AccountWorkflow(),
-            "UnTaskAlert.Commands.Workflow.StoryInfoWorkflow" => new StoryInfoWorkflow(),
-            _ => null,
-        };
+        return _workflows.FirstOrDefault(w => string.Equals(w.GetType().FullName, workflowName, StringComparison.Ordinal));
     }
 
     private async Task<Subscriber> NewUserFlow(long chatId, ILogger log, CancellationToken cancellationToken)
     {
         log.LogInformation("NewUserFlow() is executed for chatId '{ChatId}'", chatId);
         await Task.Delay(PauseBeforeAnswer, cancellationToken);
-        var workflow = new AccountWorkflow();
-        workflow.Inject(_scopeFactory, _config, log);
+        var workflow = _workflows.OfType<AccountWorkflow>().FirstOrDefault() ?? new AccountWorkflow();
+        workflow.Inject(_serviceProvider, _config, log);
 
         var subscriber = new Subscriber
         {
@@ -245,13 +229,13 @@ public class CommandProcessor(
         return subscriber;
     }
 
-    private CommandWorkflow ProcessInput(string input, ILogger log, params CommandWorkflow[] workflows)
+    private CommandWorkflow ProcessInput(string input, ILogger log)
     {
-        foreach (var commandWorkflow in workflows)
+        foreach (var commandWorkflow in _workflows)
         {
             if (!commandWorkflow.Accepts(input)) continue;
 
-            commandWorkflow.Inject(_scopeFactory, _config, log);
+            commandWorkflow.Inject(_serviceProvider, _config, log);
             return commandWorkflow;
         }
 

@@ -1,13 +1,18 @@
 standup - tasks of the previous work day
+active - show active tasks
 day - stats for today
 week - stats for the week
 month - stats for the month
-active - show active tasks
+year - stats for the year
 pr - show active pull requests
 prapproval - generate approval request lines for active pull requests
-info - show account settings
-snooze - snooze any alerts for 30 minutes
+storyinfo - active time for a User Story and its child tasks
+healthcheck - [threshold] detailed report of tasks with Active vs Completed gap
+snooze - snooze alerts (default 30 minutes, 0 to resume)
+addtimeoff - add or subtract time off in hours (ex. /addtimeoff 8)
+setsettings - configure Workhours, HoursPerDay, and Projects
+info - show account settings and time off
+email - set or verify work email address
 delete - delete account
-healthcheck - [threshold] detailed report with a list of tasks where the difference between active and complete is bigger than a given threshold
-email - set email address
-addtimeoff - add time off in hours to the current month (ex. /addtimeoff 8)
+abort - cancel active multi-step command
+help - show available commands

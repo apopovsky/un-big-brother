@@ -13,6 +13,15 @@ public class QueryBuilder : IQueryBuilder
 		return query;
 	}
 
+	public string GetAllActiveWorkItemsQuery()
+	{
+		return "Select [System.Id], [System.State], [System.Title], [System.AssignedTo] " +
+		       "From WorkItems " +
+		       "Where [Work Item Type] = 'Task' " +
+		       "And [State] = 'Active' " +
+		       "Order By [Changed Date] Desc";
+	}
+
 	public string GetActivePullRequestsQuery(string userEmail)
 	{
 		// Azure DevOps PR queries are executed via GitHttpClient with search criteria.
