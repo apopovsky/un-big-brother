@@ -14,7 +14,7 @@ Bot de Telegram y Azure Functions (`.NET 10` isolated) que monitorea tareas acti
   - Mensajes en HTML con barras de progreso, bloques `<blockquote expandable>`, enlaces directos a work items y PRs, y teclados inline (`Snooze 30m`, `Snooze 1h`, `Active`, `Day`, `Week`, `PRs`, `Approval list`).
 - **Reportes de tiempo y HTML**:
   - Resúmenes diarios, semanales, mensuales, anuales, standup y healthcheck (con filtro de desviación entre tiempo activo y completado).
-  - Adjunto `report_yyyyMMdd_yyyyMMdd.html` ligero y responsive con soporte automático de modo oscuro, filtro en vivo y ordenamiento por columnas.
+  - Adjunto `report_yyyyMMdd_yyyyMMdd.html` ligero y responsive en tema claro (`light`), agrupado por día con subtotales diarios, secciones colapsables, filtro en vivo y ordenamiento por columnas.
 - **Verificación de cuenta**:
   - Registro por correo corporativo (`EmailDomain`) con envío de PIN de verificación vía SMTP y persistencia en Azure Cosmos DB.
 

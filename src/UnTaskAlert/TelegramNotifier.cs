@@ -155,18 +155,20 @@ public class TelegramNotifier : INotifier
         }
 
         var expectedHoursPerDay = subscriber.HoursPerDay == 0 ? 8 : subscriber.HoursPerDay;
-        if (timeReport.StartDate.Date != timeReport.EndDate.Date)
+        if (timeReport.StartDate.Date != timeReport.EndDate.Date && timeReport.WorkItemTimes.Any())
         {
-            var anomalousDays = GetAnomalousDays(timeReport, expectedHoursPerDay);
-            if (anomalousDays.Count > 0)
+            var dailySummary = GetDailyBreakdown(timeReport);
+            if (dailySummary.Count > 0)
             {
                 sb.AppendLine();
-                sb.AppendLine($"<b>⚠️ Anomalous Days (≠{expectedHoursPerDay}h):</b>");
+                sb.AppendLine($"<b>📅 Breakdown by Day (target {expectedHoursPerDay}h):</b>");
                 sb.Append("<blockquote expandable>");
-                foreach (var day in anomalousDays)
+                foreach (var day in dailySummary)
                 {
-                    var icon = day.Hours < expectedHoursPerDay ? "🔻" : "🔺";
-                    sb.AppendLine($"{icon} <code>{day.Date:ddd dd/MM}</code>: <b>{day.Hours:0.##}h</b>");
+                    var icon = Math.Abs(day.Completed - expectedHoursPerDay) <= 0.01
+                        ? "✅"
+                        : (day.Completed < expectedHoursPerDay ? "🔻" : "🔺");
+                    sb.AppendLine($"{icon} <code>{day.Date:ddd dd/MM}</code>: <b>{day.Completed:0.##}h</b> comp | <code>{day.Active:0.##}h</code> act <i>({day.Count})</i>");
                 }
                 sb.AppendLine("</blockquote>");
             }
@@ -187,14 +189,12 @@ public class TelegramNotifier : INotifier
         await _bot.SendDocument(subscriber.TelegramId, file, caption: $"📄 Detailed HTML report ({GetStatsPeriod(timeReport)})");
     }
 
-    private static List<(DateTime Date, double Hours)> GetAnomalousDays(TimeReport timeReport, int expectedHoursPerDay)
+    private static List<(DateTime Date, double Completed, double Active, int Count)> GetDailyBreakdown(TimeReport timeReport)
     {
         return timeReport.WorkItemTimes
             .GroupBy(w => w.Date.Date)
-            .Select(g => new { Date = g.Key, Hours = g.Sum(w => w.Completed) })
-            .Where(d => Math.Abs(d.Hours - expectedHoursPerDay) > 0.01)
-            .OrderBy(d => d.Date)
-            .Select(d => (d.Date, d.Hours))
+            .OrderBy(g => g.Key)
+            .Select(g => (g.Key, g.Sum(w => w.Completed), g.Sum(w => w.Active), g.Count()))
             .ToList();
     }
 
@@ -240,7 +240,10 @@ public class TelegramNotifier : INotifier
 
         foreach (var dayGroup in items.GroupBy(x => x.Date.Date))
         {
-            lines.Add($"<b>📅 {dayGroup.Key:ddd dd/MM}</b>");
+            var dayActive = dayGroup.Sum(x => x.Active);
+            var dayCompleted = dayGroup.Sum(x => x.Completed);
+            var countLabel = dayGroup.Count() == 1 ? "1 task" : $"{dayGroup.Count()} tasks";
+            lines.Add($"<b>📅 {dayGroup.Key:ddd dd/MM}</b> — <code>C: {dayCompleted:0.##}h | A: {dayActive:0.##}h</code> <i>({countLabel})</i>");
             foreach (var item in dayGroup)
             {
                 var statusEmoji = GetOffsetEmoji(item.Offset);

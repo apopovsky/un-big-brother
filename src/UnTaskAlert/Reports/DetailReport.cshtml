@@ -3,11 +3,14 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="light" />
   <title>UN Working Hours Report — @Model.ReportDate</title>
   <style>
     :root {
+      color-scheme: light;
       --bg: #f6f8fa;
       --surface: #ffffff;
+      --group-bg: #f0f4f8;
       --text: #1f2328;
       --muted: #656d76;
       --border: #d0d7de;
@@ -19,23 +22,6 @@
       --bad-bg: #ffebe9;
       --bad-fg: #cf222e;
       --hover: #f3f4f6;
-    }
-    @media (prefers-color-scheme: dark) {
-      :root {
-        --bg: #0d1117;
-        --surface: #161b22;
-        --text: #e6edf3;
-        --muted: #8b949e;
-        --border: #30363d;
-        --accent: #58a6ff;
-        --ok-bg: rgba(46, 160, 67, 0.2);
-        --ok-fg: #3fb950;
-        --warn-bg: rgba(187, 128, 9, 0.22);
-        --warn-fg: #d29922;
-        --bad-bg: rgba(248, 81, 73, 0.2);
-        --bad-fg: #f85149;
-        --hover: #1f2630;
-      }
     }
     * { box-sizing: border-box; }
     body {
@@ -64,6 +50,7 @@
     .kpi-label { font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
     .kpi-value { font-size: 1.45rem; font-weight: 600; margin-top: 4px; font-variant-numeric: tabular-nums; }
     .toolbar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+    .toolbar-left { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; flex: 1; min-width: 240px; }
     .search {
       width: 100%;
       max-width: 340px;
@@ -74,6 +61,17 @@
       color: var(--text);
       font-size: 0.92rem;
     }
+    .btn {
+      padding: 8px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-size: 0.85rem;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .btn:hover { background: var(--hover); }
     .table-wrap {
       background: var(--surface);
       border: 1px solid var(--border);
@@ -96,8 +94,15 @@
     }
     thead th:hover { color: var(--text); }
     tbody td { padding: 11px 14px; border-bottom: 1px solid var(--border); vertical-align: middle; }
-    tbody tr:last-child td { border-bottom: 0; }
-    tbody tr:hover { background: var(--hover); }
+    tbody.day-group:last-of-type tr:last-child td { border-bottom: 0; }
+    tr.day-header { background: var(--group-bg); cursor: pointer; user-select: none; }
+    tr.day-header:hover { background: #e6edf5; }
+    tr.task-row:hover { background: var(--hover); }
+    tbody.day-group.collapsed tr.task-row { display: none; }
+    .caret { display: inline-block; width: 14px; transition: transform 0.15s ease; color: var(--muted); }
+    tbody.day-group.collapsed .caret { transform: rotate(-90deg); }
+    .day-meta { color: var(--muted); font-size: 0.84rem; font-weight: 400; margin-left: 6px; }
+    .empty { text-align: center; color: var(--muted); padding: 24px 14px; }
     .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
     a { color: var(--accent); text-decoration: none; font-weight: 500; }
     a:hover { text-decoration: underline; }
@@ -131,7 +136,10 @@
     </section>
 
     <div class="toolbar">
-      <input id="filter" class="search" type="search" placeholder="Filter by ID, title, or date..." />
+      <div class="toolbar-left">
+        <input id="filter" class="search" type="search" placeholder="Filter by ID, title, or date..." />
+        <button id="toggleAll" class="btn" type="button">Collapse days</button>
+      </div>
       <span id="count" class="subtitle"></span>
     </div>
 
@@ -139,28 +147,15 @@
       <table id="reportTable">
         <thead>
           <tr>
-            <th data-col="0">Date</th>
-            <th data-col="1">ID</th>
-            <th data-col="2">Title</th>
-            <th data-col="3" class="num">Estimated</th>
-            <th data-col="4" class="num">Completed</th>
-            <th data-col="5" class="num">Active</th>
-            <th data-col="6" class="num">Offset</th>
+            <th data-col="0">ID</th>
+            <th data-col="1">Title</th>
+            <th data-col="2" class="num">Estimated</th>
+            <th data-col="3" class="num">Completed</th>
+            <th data-col="4" class="num">Active</th>
+            <th data-col="5" class="num">Offset</th>
           </tr>
         </thead>
-        <tbody>
-          @Model.WorkItemTimes {
-          <tr>
-            <td>@row.Date</td>
-            <td>@row.Id</td>
-            <td>@row.Title</td>
-            <td class="num">@row.Estimated</td>
-            <td class="num">@row.Completed</td>
-            <td class="num">@row.Active</td>
-            <td class="num"><span class="badge @row.BadgeClass">@row.Offset</span></td>
-          </tr>
-          }
-        </tbody>
+        @Model.DayGroups
       </table>
     </div>
   </div>
@@ -169,19 +164,59 @@
     (function () {
       const input = document.getElementById('filter');
       const table = document.getElementById('reportTable');
-      const tbody = table.querySelector('tbody');
       const countEl = document.getElementById('count');
-      const rows = Array.from(tbody.querySelectorAll('tr'));
+      const toggleAllBtn = document.getElementById('toggleAll');
+      const groups = Array.from(table.querySelectorAll('tbody.day-group'));
 
       function updateCount() {
-        const visible = rows.filter(r => r.style.display !== 'none').length;
-        countEl.textContent = visible + ' of ' + rows.length + ' tasks';
+        let visibleTasks = 0;
+        let totalTasks = 0;
+        let visibleDays = 0;
+        groups.forEach(g => {
+          const tasks = Array.from(g.querySelectorAll('tr.task-row'));
+          totalTasks += tasks.length;
+          if (g.style.display !== 'none') {
+            visibleDays++;
+            visibleTasks += tasks.filter(r => r.style.display !== 'none').length;
+          }
+        });
+        countEl.textContent = visibleTasks + ' of ' + totalTasks + ' tasks (' + visibleDays + ' ' + (visibleDays === 1 ? 'day' : 'days') + ')';
       }
+
+      function syncToggleButton() {
+        const allCollapsed = groups.length > 0 && groups.every(g => g.classList.contains('collapsed'));
+        toggleAllBtn.textContent = allCollapsed ? 'Expand days' : 'Collapse days';
+      }
+
+      groups.forEach(g => {
+        const header = g.querySelector('tr.day-header');
+        if (header) {
+          header.addEventListener('click', function () {
+            g.classList.toggle('collapsed');
+            syncToggleButton();
+          });
+        }
+      });
+
+      toggleAllBtn.addEventListener('click', function () {
+        const shouldCollapse = !groups.every(g => g.classList.contains('collapsed'));
+        groups.forEach(g => g.classList.toggle('collapsed', shouldCollapse));
+        syncToggleButton();
+      });
 
       input.addEventListener('input', function () {
         const q = this.value.trim().toLowerCase();
-        rows.forEach(r => {
-          r.style.display = r.textContent.toLowerCase().includes(q) ? '' : 'none';
+        groups.forEach(g => {
+          const header = g.querySelector('tr.day-header');
+          const tasks = Array.from(g.querySelectorAll('tr.task-row'));
+          const dayMatch = q === '' || (header && header.textContent.toLowerCase().includes(q));
+          let matchingTasks = 0;
+          tasks.forEach(r => {
+            const show = dayMatch || r.textContent.toLowerCase().includes(q);
+            r.style.display = show ? '' : 'none';
+            if (show) matchingTasks++;
+          });
+          g.style.display = matchingTasks > 0 ? '' : 'none';
         });
         updateCount();
       });
@@ -193,21 +228,25 @@
           const col = Number(this.dataset.col);
           sortDir = col === lastCol ? -sortDir : 1;
           lastCol = col;
-          const sorted = rows.slice().sort((a, b) => {
-            const av = a.children[col].textContent.trim();
-            const bv = b.children[col].textContent.trim();
-            const an = parseFloat(av.replace('%', ''));
-            const bn = parseFloat(bv.replace('%', ''));
-            if (!Number.isNaN(an) && !Number.isNaN(bn) && col >= 3) {
-              return (an - bn) * sortDir;
-            }
-            return av.localeCompare(bv) * sortDir;
+          groups.forEach(g => {
+            const tasks = Array.from(g.querySelectorAll('tr.task-row'));
+            tasks.sort((a, b) => {
+              const av = a.children[col].textContent.trim();
+              const bv = b.children[col].textContent.trim();
+              const an = parseFloat(av.replace('%', ''));
+              const bn = parseFloat(bv.replace('%', ''));
+              if (!Number.isNaN(an) && !Number.isNaN(bn) && col >= 2) {
+                return (an - bn) * sortDir;
+              }
+              return av.localeCompare(bv) * sortDir;
+            });
+            tasks.forEach(r => g.appendChild(r));
           });
-          sorted.forEach(r => tbody.appendChild(r));
         });
       });
 
       updateCount();
+      syncToggleButton();
     })();
   </script>
 </body>

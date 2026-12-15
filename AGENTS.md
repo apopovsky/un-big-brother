@@ -78,7 +78,7 @@ dotnet run --project src/UnTaskAlert/UnTaskAlert.csproj
 - **Polling borra el webhook**: `Program.cs` registra siempre `TelegramBotBackgroundService`, que al iniciar llama a `DeleteWebhook` si detecta un webhook activo y cambia a long-polling. Si trabajas en `TelegramBotFunction` (HTTP webhook), ten en cuenta este comportamiento.
 - **DI Scoped en BackgroundService**: `IDbAccessor` está registrado como `Scoped`. Desde `TelegramBotBackgroundService` (singleton) siempre resolver servicios dentro de un `using var scope = _serviceScopeFactory.CreateScope();`.
 - **Mezcla Local vs UTC en fechas**: `MonitoringService` opera en UTC (`StartWorkingHoursUtc`/`EndWorkingHoursUtc`), pero `DateUtils` y `WorkHoursReportWorkflow` usan `DateTime.Today` / `DateTime.Now` (mientras que `ReportingService.GetTimeReport` usa `DateTime.UtcNow.Date` como `endDate` por defecto). No asumir UTC uniforme sin verificar cada llamada.
-- **Motor HTML custom**: `StpdReportGenerator` no usa Razor; hace reemplazo por tokens `@Model.*` y bloque `@Model.WorkItemTimes { ... }` con `@row.*` en el recurso embebido `UnTaskAlert.Reports.DetailReport.cshtml`.
+- **Motor HTML custom**: `StpdReportGenerator` no usa Razor; hace reemplazo por tokens `@Model.*` y `@Model.DayGroups` (agrupado por día con subtotales diarios y tema claro) en el recurso embebido `UnTaskAlert.Reports.DetailReport.cshtml`.
 - **Scope del PAT de Azure DevOps**: `AzureDevOpsAccessToken` requiere `Work Items (Read)` para tareas/reportes y `Code (Read)` para comandos/alertas de PRs.
 
 ## 7. Checklist antes de entregar cambios

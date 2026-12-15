@@ -202,6 +202,56 @@ public sealed class ImprovementsTests
     }
 
     [TestMethod]
+    public void StpdReportGenerator_GroupsByDayWithDailySubtotalsAndLightThemeOnly()
+    {
+        var report = new TimeReport
+        {
+            StartDate = new DateTime(2026, 03, 10),
+            EndDate = new DateTime(2026, 03, 11),
+            Expected = 16,
+            HoursOff = 0,
+        };
+        report.AddWorkItem(new WorkItemTime
+        {
+            Id = 101,
+            Date = new DateTime(2026, 03, 10),
+            Title = "Task 1",
+            Estimated = 4,
+            Completed = 3,
+            Active = 4,
+        });
+        report.AddWorkItem(new WorkItemTime
+        {
+            Id = 102,
+            Date = new DateTime(2026, 03, 10),
+            Title = "Task 2",
+            Estimated = 4,
+            Completed = 5,
+            Active = 4,
+        });
+        report.AddWorkItem(new WorkItemTime
+        {
+            Id = 103,
+            Date = new DateTime(2026, 03, 11),
+            Title = "Task 3",
+            Estimated = 3,
+            Completed = 2.5,
+            Active = 2.0,
+        });
+
+        var html = new StpdReportGenerator("https://dev.azure.com/org").GenerateReport(report);
+
+        Assert.IsFalse(html.Contains("prefers-color-scheme: dark", StringComparison.OrdinalIgnoreCase));
+        StringAssert.Contains(html, "color-scheme\" content=\"light\"");
+        StringAssert.Contains(html, "Tue 10/03/2026");
+        StringAssert.Contains(html, "(2 tasks)");
+        StringAssert.Contains(html, "8.00");
+        StringAssert.Contains(html, "Wed 11/03/2026");
+        StringAssert.Contains(html, "(1 task)");
+        StringAssert.Contains(html, "2.50");
+    }
+
+    [TestMethod]
     public async Task DeleteWorkflow_TwoStepConfirmation_DeletesAndDoesNotReUpsert()
     {
         var notifier = new FakeNotifier();
