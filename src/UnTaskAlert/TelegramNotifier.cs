@@ -8,6 +8,7 @@ using Telegram.Bot.Types;
 using Telegram.Bot.Types.Enums;
 using Telegram.Bot.Types.ReplyMarkups;
 using UnTaskAlert.Common;
+using UnTaskAlert.Core.Models;
 using UnTaskAlert.Models;
 using UnTaskAlert.Reports;
 using Task = System.Threading.Tasks.Task;
@@ -46,8 +47,11 @@ public class TelegramNotifier : INotifier
     {
         var text =
             "<b>🤖 UN Task Alert — Commands</b>\n\n" +
-            "<b>⚡ Live Tracking</b>\n" +
+            "<b>⚡ Live Tracking &amp; Actions</b>\n" +
             "• /active — Active tasks &amp; elapsed time\n" +
+            "• /close <code>[hours]</code> — Close active task (auto 0.25h suggestions or manual)\n" +
+            "• /starttask <code>[id]</code> — Activate a pending New task (+ parent US)\n" +
+            "• /newtask <code>[storyId]</code> — Create child task under a US/Bug\n" +
             "• /standup — Tasks since previous workday\n" +
             "• /snooze <code>[min]</code> — Pause alerts (default 30m, 0 to resume)\n\n" +
             "<b>📊 Reports</b>\n" +
@@ -63,6 +67,7 @@ public class TelegramNotifier : INotifier
             "<b>⚙️ Account &amp; Settings</b>\n" +
             "• /info — View current settings &amp; time off\n" +
             "• /setsettings — Configure Workhours, HoursPerDay, Projects\n" +
+            "• /setpat — Configure personal Azure DevOps PAT (read/write)\n" +
             "• /addtimeoff <code>&lt;h&gt; [date]</code> — Add/remove time off\n" +
             "• /email — Update or verify work email\n" +
             "• /delete — Delete your account\n" +
@@ -86,7 +91,7 @@ public class TelegramNotifier : INotifier
             subscriber.TelegramId,
             alertMessage,
             parseMode: ParseMode.Html,
-            replyMarkup: BuildAlertActionsKeyboard());
+            replyMarkup: BuildNoActiveTaskKeyboard());
     }
 
     public async Task ActiveTaskOutsideOfWorkingHours(Subscriber subscriber, ActiveTasksInfo activeTasksInfo)
@@ -295,7 +300,7 @@ public class TelegramNotifier : INotifier
             sb.ToString(),
             parseMode: ParseMode.Html,
             linkPreviewOptions: new LinkPreviewOptions { IsDisabled = true },
-            replyMarkup: BuildQuickNavKeyboard());
+            replyMarkup: activeTasksInfo.HasActiveTasks ? BuildActiveTasksKeyboard() : BuildNoActiveTaskKeyboard());
     }
 
     public async Task ActivePullRequests(Subscriber subscriber, ActivePullRequestsInfo activePullRequestsInfo)
@@ -324,6 +329,50 @@ public class TelegramNotifier : INotifier
             parseMode: ParseMode.Html,
             linkPreviewOptions: new LinkPreviewOptions { IsDisabled = true },
             replyMarkup: activePullRequestsInfo.HasActivePullRequests ? BuildPrActionsKeyboard() : BuildQuickNavKeyboard());
+    }
+
+    public async Task DetailedPullRequests(Subscriber subscriber, IReadOnlyList<PrDetailedInfo> pullRequests)
+    {
+        var sb = new StringBuilder();
+        if (pullRequests == null || pullRequests.Count == 0)
+        {
+            sb.AppendLine("ℹ️ You have <b>0</b> active pull requests.");
+        }
+        else
+        {
+            var approved = pullRequests.Where(p => p.ApprovalStatus == PrApprovalStatus.Approved).ToList();
+            var pending = pullRequests.Where(p => p.ApprovalStatus != PrApprovalStatus.Approved).ToList();
+            var plural = pullRequests.Count > 1 ? "s" : string.Empty;
+            sb.AppendLine($"🔀 You have <b>{pullRequests.Count}</b> active pull request{plural}:");
+
+            if (approved.Count > 0)
+            {
+                sb.AppendLine();
+                sb.AppendLine($"<b>🟢 Approved — Ready to merge ({approved.Count})</b>");
+                foreach (var pr in approved)
+                {
+                    sb.AppendLine(FormatDetailedPullRequestHtml(pr));
+                }
+            }
+
+            if (pending.Count > 0)
+            {
+                sb.AppendLine();
+                sb.AppendLine($"<b>🟡 Pending approval ({pending.Count})</b>");
+                foreach (var pr in pending)
+                {
+                    sb.AppendLine(FormatDetailedPullRequestHtml(pr));
+                }
+            }
+        }
+
+        _logger.LogInformation("Sending detailed PRs response. Count={ActivePrCount}", pullRequests?.Count ?? 0);
+        await _bot.SendMessage(
+            subscriber.TelegramId,
+            sb.ToString(),
+            parseMode: ParseMode.Html,
+            linkPreviewOptions: new LinkPreviewOptions { IsDisabled = true },
+            replyMarkup: pullRequests is { Count: > 0 } ? BuildPrActionsKeyboard() : BuildQuickNavKeyboard());
     }
 
     public async Task ActivePullRequestsReminder(Subscriber subscriber, ActivePullRequestsInfo activePullRequestsInfo)
@@ -456,6 +505,28 @@ public class TelegramNotifier : INotifier
         await _bot.SendMessage(chatId, message);
     }
 
+    public async Task SendHtmlMessage(long chatId, string html, InlineKeyboardMarkup replyMarkup = null)
+    {
+        await _bot.SendMessage(
+            chatId,
+            html,
+            parseMode: ParseMode.Html,
+            linkPreviewOptions: new LinkPreviewOptions { IsDisabled = true },
+            replyMarkup: replyMarkup);
+    }
+
+    public async Task DeleteMessageSafe(long chatId, int messageId)
+    {
+        try
+        {
+            await _bot.DeleteMessage(chatId, messageId);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Could not delete message {MessageId} in chat {ChatId}.", messageId, chatId);
+        }
+    }
+
     public async Task AccountInfo(Subscriber subscriber)
     {
         var projects = subscriber.AzureDevOpsProjects == null || subscriber.AzureDevOpsProjects.Count == 0
@@ -476,7 +547,11 @@ public class TelegramNotifier : INotifier
         sb.AppendLine($"• <b>Email:</b> <code>{WebUtility.HtmlEncode(subscriber.Email ?? "n/a")}</code> ({(subscriber.IsVerified ? "✅ Verified" : "⏳ Pending")})");
         sb.AppendLine($"• <b>Working hours:</b> {workHours}");
         sb.AppendLine($"• <b>Hours/day:</b> <code>{subscriber.HoursPerDay}h</code>");
+        var patStatus = !string.IsNullOrWhiteSpace(subscriber.EncryptedPersonalAccessToken)
+            ? "🔐 Personal PAT configured"
+            : "🔑 Shared PAT (use /setpat for personal)";
         sb.AppendLine($"• <b>Projects:</b> <code>{WebUtility.HtmlEncode(projects)}</code>");
+        sb.AppendLine($"• <b>Azure DevOps PAT:</b> {patStatus}");
         sb.AppendLine($"• <b>Alerts:</b> {snoozeText}");
 
         var timeOff = subscriber.TimeOff?.OrderBy(off => off.Date).ToList();
@@ -583,12 +658,69 @@ public class TelegramNotifier : INotifier
         return $"{new string('█', filled)}{new string('░', width - filled)} {pct}%";
     }
 
+    private static string FormatDetailedPullRequestHtml(PrDetailedInfo pr)
+    {
+        var title = WebUtility.HtmlEncode(pr.Title ?? string.Empty);
+        var repo = WebUtility.HtmlEncode(pr.Repository ?? string.Empty);
+        var project = WebUtility.HtmlEncode(pr.Project ?? string.Empty);
+
+        var link = string.IsNullOrWhiteSpace(pr.WebUrl)
+            ? $"<b>PR #{pr.Id}</b>"
+            : $"<a href=\"{WebUtility.HtmlEncode(pr.WebUrl)}\">PR #{pr.Id}</a>";
+
+        var badges = new List<string>();
+        if (pr.IsDraft) badges.Add("📝 Draft");
+        if (pr.HasMergeConflicts) badges.Add("⚠️ Conflicts");
+        if (pr.ApprovalStatus == PrApprovalStatus.Rejected) badges.Add("❌ Rejected");
+        else if (pr.ApprovalStatus == PrApprovalStatus.WaitingForAuthor) badges.Add("🟠 Waiting for author");
+        else if (pr.ApprovalStatus == PrApprovalStatus.Approved) badges.Add($"✅ {pr.ApprovedCount}/{Math.Max(1, pr.ReviewerCount)}");
+        else if (pr.ReviewerCount > 0) badges.Add($"⏳ {pr.ApprovedCount}/{pr.ReviewerCount}");
+
+        if (pr.SonarCommentsCount > 0) badges.Add($"🔍 Sonar: {pr.SonarCommentsCount}");
+        if (pr.CopilotCommentsCount > 0) badges.Add($"🤖 Copilot: {pr.CopilotCommentsCount}");
+        if (pr.HumanCommentsCount > 0) badges.Add($"💬 Comments: {pr.HumanCommentsCount}");
+
+        var badgeLine = badges.Count > 0 ? $"\n  {string.Join(" · ", badges)}" : string.Empty;
+        var where = string.IsNullOrWhiteSpace(project) && string.IsNullOrWhiteSpace(repo)
+            ? string.Empty
+            : $"\n  <code>{project}/{repo}</code>";
+
+        return $"• {link}: {title}{badgeLine}{where}";
+    }
+
     private static InlineKeyboardMarkup BuildAlertActionsKeyboard() => new(
     [
         [
+            InlineKeyboardButton.WithCallbackData("✅ Close Task", "/close"),
+            InlineKeyboardButton.WithCallbackData("📋 Active", "/active"),
+        ],
+        [
             InlineKeyboardButton.WithCallbackData("💤 Snooze 30m", "/snooze 30"),
             InlineKeyboardButton.WithCallbackData("💤 Snooze 1h", "/snooze 60"),
-            InlineKeyboardButton.WithCallbackData("📋 Active", "/active"),
+        ],
+    ]);
+
+    private static InlineKeyboardMarkup BuildNoActiveTaskKeyboard() => new(
+    [
+        [
+            InlineKeyboardButton.WithCallbackData("▶️ Start Task", "/starttask"),
+            InlineKeyboardButton.WithCallbackData("➕ New Task", "/newtask"),
+        ],
+        [
+            InlineKeyboardButton.WithCallbackData("💤 Snooze 30m", "/snooze 30"),
+            InlineKeyboardButton.WithCallbackData("💤 Snooze 1h", "/snooze 60"),
+        ],
+    ]);
+
+    private static InlineKeyboardMarkup BuildActiveTasksKeyboard() => new(
+    [
+        [
+            InlineKeyboardButton.WithCallbackData("✅ Close Task", "/close"),
+            InlineKeyboardButton.WithCallbackData("▶️ Start Task", "/starttask"),
+        ],
+        [
+            InlineKeyboardButton.WithCallbackData("📅 Day", "/day"),
+            InlineKeyboardButton.WithCallbackData("🔀 PRs", "/pr"),
         ],
     ]);
 

@@ -1,16 +1,20 @@
 standup - tasks of the previous work day
 active - show active tasks
+close - close active task with completed hours (0.25h suggestions or manual)
+starttask - activate a pending New task and its parent User Story
+newtask - create a child task under a User Story or Bug
 day - stats for today
 week - stats for the week
 month - stats for the month
 year - stats for the year
-pr - show active pull requests
+pr - show active pull requests with approval, Sonar and Copilot status
 prapproval - generate approval request lines for active pull requests
 storyinfo - active time for a User Story and its child tasks
 healthcheck - [threshold] detailed report of tasks with Active vs Completed gap
 snooze - snooze alerts (default 30 minutes, 0 to resume)
 addtimeoff - add or subtract time off in hours (ex. /addtimeoff 8)
 setsettings - configure Workhours, HoursPerDay, and Projects
+setpat - configure your personal Azure DevOps PAT (encrypted)
 info - show account settings and time off
 email - set or verify work email address
 delete - delete account

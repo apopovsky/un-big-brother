@@ -1,7 +1,7 @@
 ﻿
 Microsoft Visual Studio Solution File, Format Version 12.00
-# Visual Studio Version 17
-VisualStudioVersion = 17.5.2.0
+# Visual Studio Version 18
+VisualStudioVersion = 18.13.12514.329 stable
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "UnTaskAlert", "UnTaskAlert.csproj", "{01066D92-C079-A283-0EE4-D8F9714EADAA}"
 EndProject
@@ -20,6 +20,8 @@ EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WorkerExtensions", "obj\Release\net8.0\WorkerExtensions\WorkerExtensions.csproj", "{DAFBCCB8-AC31-05E2-9D5D-35CB199D4F20}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "UnTaskAlert.Tests", "..\UnTaskAlert.Tests\UnTaskAlert.Tests.csproj", "{B44B422A-2AC6-4BFC-9874-BC7C2D595076}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "UnTaskAlert.Dashboard", "..\UnTaskAlert.Dashboard\UnTaskAlert.Dashboard.csproj", "{1962A763-F9F9-713F-3B98-666EC9729A9F}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
@@ -79,6 +81,18 @@ Global
 		{B44B422A-2AC6-4BFC-9874-BC7C2D595076}.Release|x64.Build.0 = Release|Any CPU
 		{B44B422A-2AC6-4BFC-9874-BC7C2D595076}.Release|x86.ActiveCfg = Release|Any CPU
 		{B44B422A-2AC6-4BFC-9874-BC7C2D595076}.Release|x86.Build.0 = Release|Any CPU
+		{1962A763-F9F9-713F-3B98-666EC9729A9F}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{1962A763-F9F9-713F-3B98-666EC9729A9F}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{1962A763-F9F9-713F-3B98-666EC9729A9F}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{1962A763-F9F9-713F-3B98-666EC9729A9F}.Debug|x64.Build.0 = Debug|Any CPU
+		{1962A763-F9F9-713F-3B98-666EC9729A9F}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{1962A763-F9F9-713F-3B98-666EC9729A9F}.Debug|x86.Build.0 = Debug|Any CPU
+		{1962A763-F9F9-713F-3B98-666EC9729A9F}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{1962A763-F9F9-713F-3B98-666EC9729A9F}.Release|Any CPU.Build.0 = Release|Any CPU
+		{1962A763-F9F9-713F-3B98-666EC9729A9F}.Release|x64.ActiveCfg = Release|Any CPU
+		{1962A763-F9F9-713F-3B98-666EC9729A9F}.Release|x64.Build.0 = Release|Any CPU
+		{1962A763-F9F9-713F-3B98-666EC9729A9F}.Release|x86.ActiveCfg = Release|Any CPU
+		{1962A763-F9F9-713F-3B98-666EC9729A9F}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

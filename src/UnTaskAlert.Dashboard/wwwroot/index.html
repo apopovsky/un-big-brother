@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ADO Daily Cockpit — un-big-brother</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">⚡</span>
+      <div>
+        <h1>ADO Daily Cockpit</h1>
+        <div id="userSubtitle" class="subtitle">Cargando configuración...</div>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <label class="timeoff-pill" title="Horas libres hoy (descuenta del objetivo de 8h)">
+        <span>Time off hoy:</span>
+        <input id="timeOffInput" type="number" min="0" max="8" step="0.25" value="0" />
+        <span>h</span>
+      </label>
+      <button id="refreshBtn" class="btn btn-secondary">↻ Actualizar</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="errorBanner" class="banner banner-error hidden"></div>
+    <div id="toastBanner" class="banner banner-success hidden"></div>
+
+    <!-- FOCUS BAR -->
+    <section class="focus-grid">
+      <div class="card focus-card">
+        <div class="card-header">
+          <h2>Tarea Activa</h2>
+          <span id="activeCountBadge" class="badge">0</span>
+        </div>
+        <div id="activeTasksContainer" class="stack">
+          <div class="muted">Cargando tareas activas...</div>
+        </div>
+        <div id="newTasksStrip" class="new-tasks-strip hidden"></div>
+      </div>
+
+      <div class="card progress-card">
+        <div class="card-header">
+          <h2>Objetivo Diario</h2>
+          <span id="dailyTargetLabel" class="mono">0 / 8h</span>
+        </div>
+        <div class="progress-track">
+          <div id="dailyProgressFill" class="progress-fill" style="width: 0%"></div>
+        </div>
+        <div id="dailyProgressMeta" class="progress-meta muted">Calculando horas completadas hoy...</div>
+      </div>
+    </section>
+
+    <!-- TABS -->
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="board">📋 Mi Trabajo <span id="boardCount" class="pill">0</span></button>
+      <button class="tab" data-tab="prs">🔀 Pull Requests <span id="prCount" class="pill">0</span></button>
+      <button class="tab" data-tab="backlog">📥 Backlog (Míos y Libres) <span id="backlogCount" class="pill">0</span></button>
+    </nav>
+
+    <!-- TAB: MY WORK -->
+    <section id="tab-board" class="tab-panel active">
+      <div class="toolbar">
+        <input id="boardSearch" type="search" placeholder="Filtrar mis User Stories / Bugs por ID, título o release..." />
+        <button id="reloadBoardBtn" class="btn btn-secondary">Actualizar board</button>
+      </div>
+      <div id="boardContainer" class="cards-grid">
+        <div class="muted">Cargando tus User Stories y Bugs...</div>
+      </div>
+    </section>
+
+    <!-- TAB: PULL REQUESTS -->
+    <section id="tab-prs" class="tab-panel">
+      <div class="toolbar">
+        <button id="copyApprovalBtn" class="btn btn-secondary">📋 Copiar lista para approval</button>
+        <button id="reloadPrsBtn" class="btn btn-secondary">Actualizar PRs</button>
+      </div>
+      <div id="prsContainer" class="stack">
+        <div class="muted">Cargando Pull Requests y threads (Sonar / Copilot)...</div>
+      </div>
+    </section>
+
+    <!-- TAB: BACKLOG -->
+    <section id="tab-backlog" class="tab-panel">
+      <div class="toolbar wrap">
+        <div class="segmented" id="backlogOwnerFilter">
+          <button class="seg-btn active" data-filter="available">Libres (Sin asignar)</button>
+          <button class="seg-btn" data-filter="mine">Míos</button>
+          <button class="seg-btn" data-filter="all">Todos</button>
+        </div>
+        <input id="backlogSearch" type="search" placeholder="Buscar por ID, título, tag o área..." />
+        <button id="reloadBacklogBtn" class="btn btn-secondary">Recargar query</button>
+      </div>
+      <div id="backlogTagChips" class="chips-bar"></div>
+      <div id="backlogContainer" class="table-wrap">
+        <div class="muted">Cargando Shared Query...</div>
+      </div>
+    </section>
+  </main>
+
+  <!-- MODAL: CLOSE TASK -->
+  <dialog id="closeDialog" class="modal">
+    <form method="dialog" id="closeForm">
+      <h3>✅ Cerrar Tarea</h3>
+      <p id="closeTaskTitle" class="modal-subtitle"></p>
+      <div id="closeTaskStats" class="modal-stats"></div>
+
+      <div class="quick-buttons" id="closeQuickButtons"></div>
+
+      <label class="field">
+        <span>Horas completadas (múltiplos de 0.25)</span>
+        <input id="closeHoursInput" type="number" step="0.25" min="0.25" max="24" required />
+      </label>
+
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" data-close-modal>Cancelar</button>
+        <button type="submit" class="btn btn-primary">Confirmar cierre</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- MODAL: CREATE CHILD TASK -->
+  <dialog id="createTaskDialog" class="modal">
+    <form method="dialog" id="createTaskForm">
+      <h3>➕ Crear Task Hija</h3>
+      <p id="createParentLabel" class="modal-subtitle"></p>
+
+      <label class="field">
+        <span>Título de la Task</span>
+        <input id="taskTitleInput" type="text" required />
+      </label>
+
+      <div class="field-row">
+        <label class="field">
+          <span>Activity</span>
+          <select id="taskActivitySelect">
+            <option value="Development" selected>Development</option>
+            <option value="Design">Design</option>
+            <option value="Deployment">Deployment</option>
+            <option value="User Test">User Test</option>
+          </select>
+        </label>
+
+        <label class="field">
+          <span>Original Estimate (h)</span>
+          <input id="taskEstimateInput" type="number" step="0.25" min="0.25" max="24" value="2" required />
+        </label>
+      </div>
+
+      <div class="quick-buttons">
+        <button type="button" class="btn btn-chip" data-est="1">1h</button>
+        <button type="button" class="btn btn-chip" data-est="2">2h</button>
+        <button type="button" class="btn btn-chip" data-est="3">3h</button>
+        <button type="button" class="btn btn-chip" data-est="4">4h</button>
+      </div>
+
+      <div class="checkbox-stack">
+        <label class="check" id="assignParentRow">
+          <input id="assignParentCheckbox" type="checkbox" />
+          <span>Asignarme también el ítem padre (US / Bug)</span>
+        </label>
+        <label class="check">
+          <input id="activateTaskCheckbox" type="checkbox" checked />
+          <span>Activar la Task al crearla</span>
+        </label>
+        <label class="check">
+          <input id="activateParentCheckbox" type="checkbox" checked />
+          <span>Activar también la User Story / Bug padre (si está New)</span>
+        </label>
+      </div>
+
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" data-close-modal>Cancelar</button>
+        <button type="submit" class="btn btn-primary">Crear Task</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="app.js"></script>
+</body>
+</html>

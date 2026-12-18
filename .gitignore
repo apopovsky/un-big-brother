@@ -2,6 +2,25 @@
 # This .gitignore file was automatically created by Microsoft(R) Visual Studio.
 ################################################################################
 
+# .NET / Visual Studio build outputs & caches (all projects)
+[Bb]in/
+[Oo]bj/
+[Tt]est[Rr]esult*/
+.vs/
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+*.pdb
+*.log
+
+# Local secrets & settings (keep *.Template tracked)
+local.settings.json
+appsettings.Development.json
+appsettings.Local.json
+.local-db/
+.azurite/
+
 /src/.vs/UnTaskAlert/v16/Server/sqlite3
 /src/UnTaskAlert/Properties/PublishProfiles/UnTaskAlert - Web Deploy.pubxml
 /src/.vs/UnTaskAlert/v16/.suo

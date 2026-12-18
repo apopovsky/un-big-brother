@@ -1,0 +1,13 @@
+{
+  "Dashboard": {
+    "AzureDevOpsAddress": "https://dev.azure.com/YOUR_ORG",
+    "AzureDevOpsAccessToken": "YOUR_PAT_WITH_WORKITEMS_RW_AND_CODE_R",
+    "UserEmail": "your.email@domain.com",
+    "Projects": [ "MeetingChannel" ],
+    "DefaultProject": "MeetingChannel",
+    "DefaultTeam": "eAPG Team",
+    "SharedQueryPath": "Shared Queries/2026 work",
+    "DailyTargetHours": 8,
+    "CurrentRelease": "Release 3.17"
+  }
+}

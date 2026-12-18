@@ -12,7 +12,12 @@
 		"SmtpSSL": "true",
 		"AzureDevOpsAddress": "",
 		"AzureDevOpsAccessToken": "",
+		"PatEncryptionKey": "",
+		"DefaultSharedQuery": "Shared Queries/2026 work",
+		"DefaultBoardTeam": "eAPG Team",
 		"EmailDomain": "",
-		"CosmosDbConnectionString": ""
+		"CosmosDbConnectionString": "",
+		"UseLocalJsonDb": "false",
+		"LocalJsonDbPath": ".local-db/subscribers.json"
 	}
 }

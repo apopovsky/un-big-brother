@@ -9,7 +9,9 @@ using Microsoft.Extensions.Options;
 using Microsoft.TeamFoundation.WorkItemTracking.WebApi.Models;
 using Microsoft.VisualStudio.Services.WebApi;
 using Telegram.Bot.Types;
+using Telegram.Bot.Types.ReplyMarkups;
 using UnTaskAlert.Commands.Workflow;
+using UnTaskAlert.Core.Models;
 using UnTaskAlert.Models;
 using UnTaskAlert.Reports;
 
@@ -450,6 +452,7 @@ public sealed class ImprovementsTests
         public Task Progress(Subscriber subscriber) => Task.CompletedTask;
         public Task ActiveTasks(Subscriber subscriber, ActiveTasksInfo activeTasksInfo) => Task.CompletedTask;
         public Task ActivePullRequests(Subscriber subscriber, ActivePullRequestsInfo activePullRequestsInfo) => Task.CompletedTask;
+        public Task DetailedPullRequests(Subscriber subscriber, IReadOnlyList<PrDetailedInfo> pullRequests) => Task.CompletedTask;
         public Task ActivePullRequestsReminder(Subscriber subscriber, ActivePullRequestsInfo activePullRequestsInfo) => Task.CompletedTask;
         public Task ActivePullRequestsApprovalRequest(Subscriber subscriber, ActivePullRequestsInfo activePullRequestsInfo) => Task.CompletedTask;
         public Task IncorrectEmail(long chatId) => Task.CompletedTask;
@@ -469,6 +472,12 @@ public sealed class ImprovementsTests
             Responses.Add(message);
             return Task.CompletedTask;
         }
+        public Task SendHtmlMessage(long chatId, string html, InlineKeyboardMarkup replyMarkup = null!)
+        {
+            Responses.Add(html);
+            return Task.CompletedTask;
+        }
+        public Task DeleteMessageSafe(long chatId, int messageId) => Task.CompletedTask;
         public Task AccountInfo(Subscriber subscriber) => Task.CompletedTask;
     }
 }

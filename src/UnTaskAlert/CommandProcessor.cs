@@ -54,6 +54,7 @@ public class CommandProcessor(
         long chatId;
         string input;
         var isCallback = false;
+        int? incomingMessageId = null;
 
         if (update.Type == UpdateType.Message)
         {
@@ -63,6 +64,7 @@ public class CommandProcessor(
                 return;
             }
             chatId = update.Message.Chat.Id;
+            incomingMessageId = update.Message.MessageId;
         }
         else if (update.Type == UpdateType.CallbackQuery)
         {
@@ -93,7 +95,9 @@ public class CommandProcessor(
             subscriber = await NewUserFlow(chatId, log, cancellationToken);
         }
 
-        if (!string.IsNullOrWhiteSpace(subscriber.ActiveWorkflowName) && subscriber.ActiveWorkflow == null)
+        subscriber.LastIncomingMessageId = incomingMessageId;
+
+        if (!isCallback && !string.IsNullOrWhiteSpace(subscriber.ActiveWorkflowName) && subscriber.ActiveWorkflow == null)
         {
             var restored = TryRestoreWorkflow(subscriber.ActiveWorkflowName);
             if (restored != null)
@@ -235,6 +239,8 @@ public class CommandProcessor(
         {
             if (!commandWorkflow.Accepts(input)) continue;
 
+            commandWorkflow.CurrentStep = 0;
+            commandWorkflow.Data = null;
             commandWorkflow.Inject(_serviceProvider, _config, log);
             return commandWorkflow;
         }

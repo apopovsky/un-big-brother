@@ -27,6 +27,9 @@
     <PackageReference Include="Microsoft.Azure.Functions.Worker.Sdk" Version="2.1.0" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\UnTaskAlert.Core\UnTaskAlert.Core.csproj" />
+  </ItemGroup>
+  <ItemGroup>
     <None Update="host.json">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
@@ -41,4 +44,7 @@
   <ItemGroup>
     <Folder Include=".github\" />
   </ItemGroup>
+  <Target Name="EnsureAzuriteInDebug" BeforeTargets="Build" Condition="'$(Configuration)' == 'Debug' AND '$(OS)' == 'Windows_NT' AND '$(CI)' != 'true' AND '$(SKIP_AZURITE)' != 'true' AND '$(BuildingInsideVisualStudio)' == 'true'">
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\..\..\scripts\ensure-azurite.ps1&quot;" IgnoreExitCode="true" />
+  </Target>
 </Project>

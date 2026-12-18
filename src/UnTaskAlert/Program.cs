@@ -7,6 +7,7 @@ using Microsoft.Extensions.Options;
 using Telegram.Bot;
 using UnTaskAlert;
 using UnTaskAlert.Commands.Workflow;
+using UnTaskAlert.Core.Services;
 using UnTaskAlert.Functions;
 
 var host = new HostBuilder()
@@ -33,12 +34,20 @@ static void Configure(HostBuilderContext context, IServiceCollection services)
     services.AddTransient<ICommandProcessor, CommandProcessor>();
     services.AddTransient<ITelegramBotProvider, TelegramBotProvider>();
     services.AddTransient<IPinGenerator, PinGenerator>();
+    services.AddTransient<IWorkItemActionService, WorkItemActionService>();
+    services.AddTransient<ISubscriberTokenResolver, SubscriberTokenResolver>();
+    services.AddSingleton<IPatProtector>(provider =>
+        new AesGcmPatProtector(provider.GetRequiredService<IOptions<Config>>().Value.PatEncryptionKey));
 
     // Register command workflows in priority order (note: /pr before /prapproval is handled by exact match)
     services.AddTransient<CommandWorkflow, HelpWorkflow>();
     services.AddTransient<CommandWorkflow, SnoozeAlertWorkflow>();
     services.AddTransient<CommandWorkflow, SetSettingsWorkflow>();
+    services.AddTransient<CommandWorkflow, SetPatWorkflow>();
     services.AddTransient<CommandWorkflow, ActiveWorkflow>();
+    services.AddTransient<CommandWorkflow, CloseTaskWorkflow>();
+    services.AddTransient<CommandWorkflow, StartTaskWorkflow>();
+    services.AddTransient<CommandWorkflow, NewTaskWorkflow>();
     services.AddTransient<CommandWorkflow, PullRequestsWorkflow>();
     services.AddTransient<CommandWorkflow, PullRequestsApprovalWorkflow>();
     services.AddTransient<CommandWorkflow, StandupWorkflow>();
@@ -80,5 +89,11 @@ static void Configure(HostBuilderContext context, IServiceCollection services)
         return new CosmosClient(config.CosmosDbConnectionString, cosmosClientOptions);
     });
 
-    services.AddScoped<IDbAccessor, DbAccessor>();
+    services.AddScoped<IDbAccessor>(s =>
+    {
+        var config = s.GetRequiredService<IOptions<Config>>().Value;
+        return config.UseLocalJsonDb
+            ? ActivatorUtilities.CreateInstance<LocalJsonDbAccessor>(s)
+            : ActivatorUtilities.CreateInstance<DbAccessor>(s);
+    });
 }

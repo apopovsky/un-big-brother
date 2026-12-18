@@ -28,6 +28,13 @@ public class Subscriber
     [JsonIgnore]
     public bool IsDeleted { get; set; }
 
+    [JsonIgnore]
+    public int? LastIncomingMessageId { get; set; }
+
+    public string EncryptedPersonalAccessToken { get; set; }
+    public string DefaultSharedQuery { get; set; }
+    public string DefaultBoardTeam { get; set; }
+
     public string ActiveWorkflowName { get; set; }
     public int? ActiveWorkflowStep { get; set; }
     public DateTime? ActiveWorkflowExpirationUtc { get; set; }

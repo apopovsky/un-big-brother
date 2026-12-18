@@ -11,6 +11,11 @@ public class Config
     public bool SmtpSSL { get; set; } = true;
     public string AzureDevOpsAddress { get; set; }
     public string AzureDevOpsAccessToken { get; set; }
+    public string PatEncryptionKey { get; set; }
+    public string DefaultSharedQuery { get; set; }
+    public string DefaultBoardTeam { get; set; }
     public string CosmosDbConnectionString { get; set; }
+    public bool UseLocalJsonDb { get; set; }
+    public string LocalJsonDbPath { get; set; }
     public string EmailDomain { get; set; }
 }
