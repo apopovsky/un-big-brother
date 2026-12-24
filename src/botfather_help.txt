@@ -11,8 +11,8 @@ pr - show active pull requests with approval, Sonar and Copilot status
 prapproval - generate approval request lines for active pull requests
 storyinfo - active time for a User Story and its child tasks
 healthcheck - [threshold] detailed report of tasks with Active vs Completed gap
-snooze - snooze alerts (default 30 minutes, 0 to resume)
-addtimeoff - add or subtract time off in hours (ex. /addtimeoff 8)
+snooze - snooze alerts (e.g. 30, 8h 30m, 3d; default 30m, 0 to resume)
+addtimeoff - add or remove time off (interactive picker or /addtimeoff 8 [date])
 setsettings - configure Workhours, HoursPerDay, and Projects
 setpat - configure your personal Azure DevOps PAT (encrypted)
 info - show account settings and time off

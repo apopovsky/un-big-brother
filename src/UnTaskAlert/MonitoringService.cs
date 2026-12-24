@@ -99,6 +99,21 @@ public class MonitoringService(
         await EvaluateSubscriberAsync(subscriber, activeTaskInfo, connection, url, log, cancellationToken);
     }
 
+    public static bool HasFullDayTimeOff(Subscriber subscriber, DateTime utcNow)
+    {
+        if (subscriber?.TimeOff == null || subscriber.TimeOff.Count == 0)
+        {
+            return false;
+        }
+
+        var fullDayHours = subscriber.HoursPerDay > 0 ? subscriber.HoursPerDay : ReportingService.HoursPerDay;
+        var hoursOffToday = subscriber.TimeOff
+            .Where(t => t.Date.Date == utcNow.Date)
+            .Sum(t => t.HoursOff);
+
+        return hoursOffToday >= fullDayHours;
+    }
+
     private static bool IsEligibleForMonitoring(Subscriber subscriber) =>
         subscriber != null
         && !string.IsNullOrWhiteSpace(subscriber.Email)
@@ -118,6 +133,12 @@ public class MonitoringService(
         if (subscriber.SnoozeAlertsUntil.GetValueOrDefault(DateTime.MinValue) > utcNow)
         {
             log.LogInformation("Alert checks snoozed for subscriber {TelegramId} until {SnoozeAlertsUntil:G}", subscriber.TelegramId, subscriber.SnoozeAlertsUntil);
+            return;
+        }
+
+        if (HasFullDayTimeOff(subscriber, utcNow))
+        {
+            log.LogInformation("Alert checks muted for subscriber {TelegramId} due to full-day time off on {Date:yyyy-MM-dd}.", subscriber.TelegramId, utcNow.Date);
             return;
         }
 

@@ -53,7 +53,7 @@ public class TelegramNotifier : INotifier
             "• /starttask <code>[id]</code> — Activate a pending New task (+ parent US)\n" +
             "• /newtask <code>[storyId]</code> — Create child task under a US/Bug\n" +
             "• /standup — Tasks since previous workday\n" +
-            "• /snooze <code>[min]</code> — Pause alerts (default 30m, 0 to resume)\n\n" +
+            "• /snooze <code>[duration]</code> — Pause alerts (e.g. 30, 8h 30m, 3d; default 30m, 0 to resume)\n\n" +
             "<b>📊 Reports</b>\n" +
             "• /day <code>[from] [to]</code> — Today's summary &amp; detail\n" +
             "• /week <code>[from] [to]</code> — Current week stats\n" +
@@ -68,7 +68,7 @@ public class TelegramNotifier : INotifier
             "• /info — View current settings &amp; time off\n" +
             "• /setsettings — Configure Workhours, HoursPerDay, Projects\n" +
             "• /setpat — Configure personal Azure DevOps PAT (read/write)\n" +
-            "• /addtimeoff <code>&lt;h&gt; [date]</code> — Add/remove time off\n" +
+            "• /addtimeoff <code>[hours] [date]</code> — Add/remove time off (interactive or direct)\n" +
             "• /email — Update or verify work email\n" +
             "• /delete — Delete your account\n" +
             "• /abort — Cancel active multi-step command";
@@ -539,7 +539,9 @@ public class TelegramNotifier : INotifier
 
         var snoozeText = subscriber.SnoozeAlertsUntil.HasValue && subscriber.SnoozeAlertsUntil.Value > DateTime.UtcNow
             ? $"💤 Snoozed until <code>{subscriber.SnoozeAlertsUntil.Value:dd/MM HH:mm} UTC</code>"
-            : "🔔 Active";
+            : MonitoringService.HasFullDayTimeOff(subscriber, DateTime.UtcNow)
+                ? "🏖️ Muted today (full-day time off)"
+                : "🔔 Active";
 
         var sb = new StringBuilder();
         sb.AppendLine("<b>⚙️ Account Settings</b>");
